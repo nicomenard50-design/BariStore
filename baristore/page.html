@@ -477,8 +477,7 @@ function login() {
 
 // ---------------------------------------------------------------- Picture in Picture
 // iOS stops a-Shell when it is not in front unless it plays something. Two tasks go on behind another app:
-// pairing (Settings) and Install to LiveContainer of an added IPA (LiveContainer downloads it from BariStore). JIT
-// needs none: its app asks for its memory as it starts (owner, 1.2.4-alpha.2). Their tap starts a Picture in Picture of this canvas:
+// pairing (Settings) and Install to LiveContainer of an added IPA (LiveContainer downloads it from BariStore). Their tap starts a Picture in Picture of this canvas:
 // it keeps a-Shell running and shows how the task goes, the pairing code above all (a-Shell cannot post
 // notifications). a-Shell's web view plays video only full screen on an iPhone (no allowsInlineMediaPlayback):
 // so Picture in Picture is asked for on the paused video first, then it plays (inside the Picture in Picture);
@@ -1172,10 +1171,8 @@ function appMenuSheet(id) {
   const tracks = offered.length > 1 ? offered.map((v) => v.channel) : [];
   const trackSeg = tracks.map((c) => `<button class="${c === i.channel || (stable(c) && stable(i.channel)) ? "on" : ""}" data-id="${esc(id)}" data-c="${esc(c)}"
       onclick="setChannel(this.dataset.id, this.dataset.c)">${stable(c) ? "Off" : esc(c[0].toUpperCase() + c.slice(1))}</button>`).join("");
-  // JIT at the top, by the name; its script stays below.
   return {
-    head: `<h2 class="ell">${esc(i.name)}</h2><button class="pill" data-id="${esc(id)}" data-name="${esc(i.name)}"
-      onclick="closeSheet();act('jit',{bundle_id:this.dataset.id,name:this.dataset.name})">JIT</button>`,
+    head: `<h2 class="ell">${esc(i.name)}</h2>`,
     body: `${tracks.length ? `<h2>Beta updates</h2><div class="seg">${trackSeg}</div>
       <div class="small muted">Updates offers the newest build of the chosen track. Off: stable releases only.</div>` : ""}
       <h2>About this app</h2><div class="card">
@@ -1194,29 +1191,12 @@ function appMenuSheet(id) {
       </div>
       <div class="card">
         <div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('refresh',{bundle_id:this.dataset.id,name:this.dataset.name})">Refresh</button></div>
-        ${jitScriptRow(i)}
         ${lc ? `<div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('lc_certificate',{bundle_id:this.dataset.id,name:this.dataset.name})">Give it the certificate</button></div>` : ""}
         ${PAIRING_KINDS.includes(i.kind) ? `<div class="row"><button class="link" data-id="${esc(id)}" onclick="closeSheet();act('place_pairing',{bundle_id:this.dataset.id})">Give it the pairing file again</button></div>` : ""}
         <div class="row"><button class="link bad" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="deleteApp(this.dataset.id, this.dataset.name)">Delete app</button></div>
       </div>`,
   };
 }
-const JIT_NAMES = { universal: "Universal", legacy: "Legacy", detach: "Attach only" };
-/** The app's JIT script, as StikDebug's: universal.js and legacy.js answer the app's requests while it runs (an
- *  emulator, LiveContainer's apps), "Attach only" marks it debugged and lets go. Automatic: StikDebug's lists. */
-function jitScriptRow(i) {
-  const saved = (S.settings.jit_scripts || {})[i.bundle_id] || "";
-  const opt = (v, label) => `<option value="${v}"${saved === v ? " selected" : ""}>${label}</option>`;
-  return `<div class="row"><div class="grow"><div>JIT script</div><div class="muted small">As StikDebug's: Universal or Legacy
-      answer the app's JIT requests.</div></div>
-    <select class="pick" data-id="${esc(i.bundle_id)}" onchange="setJitScript(this.dataset.id, this.value)" aria-label="JIT script">
-      ${opt("", "Automatic: " + (JIT_NAMES[i.jit_auto] || "Attach only"))}${opt("universal", "Universal")}${opt("legacy", "Legacy")}${opt("detach", "Attach only")}</select></div>`;
-}
-function setJitScript(id, value) {
-  const m = { ...(S.settings.jit_scripts || {}) };
-  if (value) m[id] = value; else delete m[id];
-  S.settings.jit_scripts = m;
-  act("settings", { settings: { jit_scripts: m } });
 }
 /** My Apps › an app › Increased Memory Limit or its icon, after the install. Both are in the app's signature:
  *  with its IPA still here BariStore signs it again at once (its data stays); without it, the change is kept for
@@ -1293,19 +1273,13 @@ function optionsView() {
 /** Options › About › Shortcuts (docs/shortcut.md), as on the website: buttons side by side pick a card, the cards
  *  scroll sideways (swipe, snapping) and the button follows. Commands are copied with a tap (a-Shell's pbcopy: its
  *  browser's clipboard API does not work). */
-const SHORTCUTS = [["home", "Home Screen"], ["refresh", "Refresh all"], ["auto", "Refresh by itself"], ["jit", "Open with JIT"]];
+const SHORTCUTS = [["home", "Home Screen"], ["refresh", "Refresh all"], ["auto", "Refresh by itself"]];
 function shortcutsSheet() {
   const step = (what, more) => `<li><div>${what}</div>${more ? `<div class="muted small">${more}</div>` : ""}</li>`;
   const cmd = (text) => `<div class="cmd"><code>${esc(text)}</code><button class="pill quiet" data-t="${esc(text)}" onclick="copyText(this.dataset.t)">Copy</button></div>`;
   const run = (command, open) => step(`<b>Execute Command</b> (${APP})`, `${cmd(command)}Show More › Open the app: <b>${open}</b>`);
   const card = (k, title, about, steps, after = "") => `<div class="shortcut" data-sc="${k}"><h3>${title}</h3>
     <p class="muted small">${about}</p><ol class="actions">${steps}</ol>${after ? `<p class="muted small">${after}</p>` : ""}</div>`;
-  const apps = (S.installed || []).slice().sort((a, b) => a.name.localeCompare(b.name));
-  const pick = apps.find((a) => a.bundle_id === sheet.app) || apps[0];
-  const jit = apps.length ? `<li class="plain"><select class="pick" onchange="sheet.app=this.value;renderSheet()" aria-label="App">${apps.map((a) =>
-      `<option value="${esc(a.bundle_id)}"${a === pick ? " selected" : ""}>${esc(a.name)}</option>`).join("")}</select></li>
-      ${step("Connect LocalDevVPN")}${step("Wait: 3 seconds")}${run("baristore openjit " + pick.bundle_id, "Yes")}`
-    : `<li class="plain"><div class="muted small">Install an app first.</div></li>`;
   return { title: "Shortcuts", foot: `<button class="btn secondary" onclick="openShortcuts()">Open Shortcuts</button>`,
     body: `<p class="muted small">Made once in the Shortcuts app, with ${APP}'s Execute Command.</p>
       <div class="sctabs" role="tablist" aria-label="Shortcuts">${SHORTCUTS.map(([k, t]) =>
@@ -1321,7 +1295,6 @@ function shortcutsSheet() {
         `${step("Automation › New Automation", "Time of Day, Daily (or When Charger Is Connected), Run Immediately.")}
         ${step("Get Network Details", "Network: Wi-Fi, Detail: Network Name.")}${step("If Network Details has any value", "Off Wi-Fi it does nothing.")}
         ${step("Run Shortcut: Refresh all", "Inside the If.")}`)}
-      ${card("jit", "Open an app with JIT", "Starts the app with JIT at once.", jit, apps.length ? "Name it after the app, then ⓘ › Add to Home Screen." : "")}
       </div>` };
 }
 /** The Shortcuts sheet's card: a button scrolls to it; a swipe moves the button along. */

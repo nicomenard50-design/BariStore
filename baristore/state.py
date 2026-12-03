@@ -85,7 +85,7 @@ def read_text(name, default=""):
 # install defaults, whether setup is done, the anisette server chosen in
 # Options ("" = automatic) and the anisette servers the user added.
 DEFAULTS = {"theme": "system", "oled": False, "increased_memory": False, "remove_extensions": False,
-            "setup_done": False, "anisette": "", "anisette_servers": [], "jit_scripts": {}}
+            "setup_done": False, "anisette": "", "anisette_servers": []}
 
 _settings_lock = threading.Lock()
 

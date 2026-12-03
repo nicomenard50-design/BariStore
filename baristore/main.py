@@ -2,7 +2,6 @@
 
     baristore                 open the store
     baristore refresh         refresh apps
-    baristore openjit APP     open an app with JIT (its identifier)
     baristore update          update BariStore
     baristore log             print the log
     baristore --version
@@ -33,8 +32,6 @@ UPDATED = 75        # main()'s answer when the store is to start again into a ne
 
 USAGE = """baristore           open the store
 baristore refresh   refresh apps
-baristore openjit APP [universal|legacy|detach]
-                    open an app with JIT
 baristore update    update BariStore
 baristore log       print the log
 baristore --version"""
@@ -71,8 +68,7 @@ CHECKLIST = [
     "3. Local Network: Allow",
     "   (when a-Shell asks)",
     "4. Keep a-Shell open while",
-    "   BariStore works. Pairing, JIT",
-    "   and LiveContainer installs",
+    "   BariStore works. Pairing and",
     "   keep it running with a",
     "   Picture in Picture.",
 ]
@@ -231,15 +227,13 @@ def main(argv, restarted=False, kept=None):
         from . import app, doctor
         say(doctor.report(app.App(), False))
         return 0
-    if command not in (None, "refresh", "update", "openjit") or (command == "openjit" and len(argv) < 2):
+    if command not in (None, "refresh", "update"):
         say(USAGE)
         return 0
     running = Running.load()
     there = running if running and running.ask("api/ping") else None
     if command == "refresh":
         return refresh_there(there) if there else refresh()
-    if command == "openjit":
-        return open_jit(argv[1], argv[2] if len(argv) > 2 else None, there)
     if command == "update":
         if there:
             say(style(BOLD, "BariStore is running:"))
@@ -253,33 +247,6 @@ def main(argv, restarted=False, kept=None):
         show_page(there.url())
         return 0
     return serve(running, restarted, {} if kept is None else kept)
-
-
-def open_jit(name, script, there):
-    """`baristore openjit APP [script]`: a Shortcut on the Home Screen opens
-    an app with JIT, through the running store or here. Here, a served app is
-    served until it detaches or quits before the command ends (a Shortcut's
-    window keeps it)."""
-    from . import app as app_mod
-    from .device import jit
-    e = app_mod.installed_app(name)
-    if e is None:
-        say("Can't open %s with JIT: BariStore did not install it." % name)
-        return 1
-    if script is not None and script not in jit.SCRIPTS:
-        say(USAGE)
-        return 1
-    failing = "Can't open %s with JIT" % e.name
-    if there:
-        return follow_there(there, {"action": "jit", "bundle_id": e.bundle_id, "name": e.name, "script": script or ""},
-                            failing)
-    held.start()
-    store = app_mod.App()
-    store.spawn("JIT for %s" % e.name, None, lambda a: a.enable_jit(e.bundle_id, script))
-    code = follow_here(store, failing)
-    for t in jit.serving():
-        t.join()
-    return code
 
 
 def update():

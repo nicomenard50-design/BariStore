@@ -452,9 +452,6 @@ def action(app, r, web):
         if name == "delete":
             bid = _s(r, "bundle_id")
             return started("Deleting %s" % _s(r, "name"), lambda a: a.delete_app(bid))
-        if name == "jit":
-            bid, script = _s(r, "bundle_id"), _s(r, "script") or None
-            return started("JIT for %s" % _s(r, "name"), lambda a: a.enable_jit(bid, script))
         if name == "app_ids":
             app.load_app_ids()
             return ok()

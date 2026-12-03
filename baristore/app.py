@@ -10,7 +10,7 @@ import traceback
 
 from . import VERSION, ashell, enterprise, held, install, state, store
 from .apple import anisette, gsa, portal as portal_mod
-from .device import jit, services, session as session_mod
+from .device import services, session as session_mod
 from .install import Installed
 from .log import line as log
 from .log import recent as recent_log
@@ -121,7 +121,6 @@ class App:
             d = e.json()
             d["icon_url"] = e.shown_icon()
             d["ipa"] = os.path.isfile(e.ipa_path)
-            d["jit_auto"] = jit.script_for(e.name, e.bundle_id)
             entries.append(d)
         with self.lock:
             i = self.i
@@ -201,7 +200,7 @@ class App:
                 try:
                     result, error = job(self), None
                 except (TaskError, gsa.LoginError, portal_mod.PortalError, install.InstallError,
-                        session_mod.OpenError, bundle.BundleError, p12.P12Error, jit.JitError,
+                        session_mod.OpenError, bundle.BundleError, p12.P12Error,
                         services.ServiceError, RuntimeError, ValueError, OSError, TimeoutError) as e:
                     result, error = None, str(e) or type(e).__name__
                 except Exception as e:
@@ -1137,35 +1136,8 @@ class App:
         return ("BariStore signs with this certificate now, as the device it came from does, so neither revokes the "
                 "other's. Apps installed here with another certificate are signed again at their next refresh.")
 
-    # --- JIT, delete, pairing file ------------------------------------------------------------------
+    # --- delete, pairing file ------------------------------------------------------------------
 
-    def enable_jit(self, bundle_id, script=None):
-        """JIT for an app BariStore installed: the developer disk image (once),
-        then the app started under the debugger. `script`: the user's choice
-        (Options of the app, `baristore openjit`), else saved for the app,
-        else from StikDebug's lists."""
-        e = installed_app(bundle_id)
-        if e is None:
-            raise TaskError("BariStore did not install %s." % bundle_id)
-        bundle_id = e.bundle_id
-        script = script or state.settings()["jit_scripts"].get(bundle_id)
-        s = self.device()
-        with self.lock:
-            if self.i["setup"]["devmode"] is False:
-                raise TaskError(DEVMODE_OFF)
-        self.step("Checking the developer disk image")
-        if not jit.ddi_installed(s):
-            size = jit.ddi_download_size(store.client())
-            if size > 0:
-                message = ("The first time, JIT needs Apple's developer disk image: about %d MB is downloaded once."
-                           % ((size + 999999) // 1000000))
-                if self.ask("choice", "Developer disk image", message, ["Download", "Cancel"]) != "Download":
-                    raise TaskError("Cancelled: nothing was downloaded.")
-        if jit.ensure_ddi(s, store.client(), self.step):
-            # The debugger service appears with the image: ask RSD again.
-            self._drop_session()
-            s = self.device()
-        return jit.enable(s, bundle_id, e.name, self.step, script)
 
     def delete_app(self, bundle_id):
         s = self.device()
