@@ -383,14 +383,6 @@ def action(app, r, web):
             if not email or not password:
                 return {"ok": False, "message": "Enter your Apple ID email and password"}
             return started("Signing in", lambda a: a.login(email, password), retry=False)
-        if name == "enterprise":
-            try:
-                return ok(app.use_enterprise(_s(r, "p12"), _s(r, "password"), _s(r, "profile")))
-            except TaskError as e:
-                return {"ok": False, "message": str(e)}
-        if name == "enterprise_stop":
-            app.stop_enterprise()
-            return ok("stopped")
         if name == "sign_out":
             app.sign_out()
             return ok("signed out")

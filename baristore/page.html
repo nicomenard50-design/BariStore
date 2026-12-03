@@ -388,8 +388,8 @@ function dateText(unix, year) {
   return unix ? new Date(unix * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) }) : "";
 }
 /** A free Apple ID's team (10 App IDs a week, 7-day apps, 3 apps on a device); a paid one has none of these
- *  limits. Unknown until BariStore asked Apple: free. Not while an enterprise certificate signs instead. */
-function freeTeam() { return !S.setup.enterprise && S.setup.free !== false; }
+ *  limits. Unknown until BariStore asked Apple: free. */
+function freeTeam() { return S.setup.free !== false; }
 /** Apps that read BariStore's pairing file (install.rs reads_pairing_file). */
 const PAIRING_KINDS = ["sidestore", "altstore", "livecontainer+sidestore", "stikdebug"];
 const tabIcons = {
@@ -415,7 +415,7 @@ function toggled(id, value) {
 }
 
 // ---------------------------------------------------------------- setup
-function needsSetup() { return S && (!S.setup.paired || !(S.setup.signed_in || S.setup.enterprise) || !S.settings.setup_done); }
+function needsSetup() { return S && (!S.setup.paired || !S.setup.signed_in || !S.settings.setup_done); }
 
 function pairingHow() {
   return `<ol class="how small">
@@ -428,7 +428,7 @@ function pairingHow() {
 
 function setupView() {
   const st = S.setup;
-  const vpn = st.vpn === true, paired = st.paired, signed = st.signed_in || !!st.enterprise;
+  const vpn = st.vpn === true, paired = st.paired, signed = st.signed_in;
   const step = !paired ? (vpn ? 2 : 1) : !signed ? 3 : 4;
   const li = (n, title, body) => `<li class="${n < step ? "done" : n === step ? "now" : ""}"><div class="grow"><b>${title}</b>${n === step ? `<div class="muted small" style="margin-top:4px">${body}</div>` : ""}</div></li>`;
   const s1 = st.vpn == null && !vpnMessage ? `Checking Wi-Fi and LocalDevVPN…`
@@ -445,14 +445,13 @@ function setupView() {
      <input class="field" id="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Apple ID email" value="${esc(st.email)}">
      <input class="field" id="password" type="password" autocomplete="current-password" placeholder="Password">
      <button class="btn" onclick="login()">Sign in</button>
-     <div class="small muted" style="margin-top:10px">Your password stays on this device and is never saved.</div>
-     <button class="link" style="text-align:center;margin-top:6px" onclick="openSheet({kind:'enterprise'})">Use an enterprise certificate instead</button>`;
+     <div class="small muted" style="margin-top:10px">Your password stays on this device and is never saved.</div>`;
   return `<div class="wrap">
     <header class="top"><img src="logo.png" alt=""><div class="grow"><div style="font-weight:700;font-size:20px">BariStore</div><div class="muted small">Set up this device</div></div></header>
     <div class="card pad"><ol class="steps">
       ${li(1, "Wi-Fi and LocalDevVPN", s1)}
       ${li(2, `Pair this device`, s2)}
-      ${li(3, st.enterprise ? "Enterprise certificate" : "Apple ID", s3)}
+      ${li(3, "Apple ID", s3)}
       ${li(4, "Done", `<button class="btn" onclick="act('settings',{settings:{setup_done:true}})">Open the store</button>`)}
     </ol></div>
     ${paired ? `<div class="small muted" style="text-align:center">Paired with ${esc(st.device_name || "this device")}</div>` : ""}
@@ -1160,9 +1159,9 @@ function appMenuSheet(id) {
   const lc = i.kind === "livecontainer" || i.kind === "livecontainer+sidestore";
   // increased_memory: in the app as signed; options: what its next signing asks Apple for. Not in its signature
   // with its IPA here: Turn on signs it again now (asked before, Apple may not have added it, or that signing
-  // failed). An enterprise profile has it or not: signing again changes nothing.
+  // failed).
   const memory = i.increased_memory ? "On" : i.options.increased_memory && !i.ipa ? "Asked for: comes with its next signing" : "Off";
-  const memoryButton = !i.increased_memory && !S.setup.enterprise && (i.ipa || !i.options.increased_memory);
+  const memoryButton = !i.increased_memory && (i.ipa || !i.options.increased_memory);
   const line = (k, v) => `<div class="row"><div class="grow muted">${k}</div><div style="text-align:right;max-width:65%;word-break:break-all" class="small">${v}</div></div>`;
   const ids = Object.values(i.ids || {});
   // Its source's tracks (stable, nightly, alpha…), when it has more than one.
@@ -1235,10 +1234,7 @@ function optionsView() {
   return `<div class="wrap">
     ${header("Options")}
     <h2>Apple ID</h2>
-    <div class="card">${st.enterprise ? `<div class="row"><div class="grow"><div class="ell">${esc(st.enterprise.team_name)}</div>
-        <div class="muted small">Enterprise certificate${st.enterprise.app_id.endsWith("*") ? "" : " · one app"} · until ${esc(dateText(st.enterprise.expires, true))}</div></div></div>
-      <div class="row"><button class="link bad" onclick="ask({title:'Stop using it?', message:'BariStore forgets the enterprise certificate and signs with an Apple ID again. Installed apps stay.', ok:'Stop using it', danger:true, run:()=>act('enterprise_stop')})">Stop using the enterprise certificate</button></div>`
-      : st.signed_in ? `<div class="row"><div class="grow"><div class="ell">${esc(st.email)}</div><div class="muted small">${esc(st.team_name || st.team)}</div></div></div>
+    <div class="card">${st.signed_in ? `<div class="row"><div class="grow"><div class="ell">${esc(st.email)}</div><div class="muted small">${esc(st.team_name || st.team)}</div></div></div>
       <div class="row"><button class="link" onclick="openCertificates()">Certificates</button></div>
       ${anisette}
       <div class="row"><button class="link bad" onclick="ask({title:'Sign out?', message:'BariStore forgets this Apple ID session. Installed apps stay.', ok:'Sign out', danger:true, run:()=>act('sign_out')})">Sign out</button></div>`
@@ -1479,47 +1475,6 @@ function pickP12() {
   input.addEventListener("cancel", () => input.remove());
   input.click();
 }
-/** Setup › Use an enterprise certificate: its .p12 (and password) and its .mobileprovision. Nothing goes to Apple. */
-function pickFile(accept, then) {
-  document.querySelectorAll("input.picker").forEach((i) => i.remove());
-  const input = document.createElement("input");
-  input.type = "file"; input.accept = accept; input.className = "picker";
-  document.body.appendChild(input);
-  input.addEventListener("change", () => {
-    const file = input.files[0];
-    input.remove();
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => then(file.name, String(reader.result).split(",")[1] || "");
-    reader.onerror = () => toast("That file cannot be read.");
-    reader.readAsDataURL(file);
-  });
-  input.addEventListener("cancel", () => input.remove());
-  input.click();
-}
-function enterpriseSheet() {
-  const file = (key, label, accept) => `<div class="row"><div class="grow"><div>${label}</div>
-      <div class="muted small ell">${esc(sheet[key + "Name"] || "Not chosen")}</div></div>
-    <button class="pill quiet" onclick="pickFile('${accept}', (n, b) => { sheet.${key}Name = n; sheet.${key} = b; renderSheet(); })">Choose</button></div>`;
-  return {
-    title: "Enterprise certificate",
-    body: `<p class="muted small">Sign apps with a certificate you have (a .p12 and the .mobileprovision made for it) instead
-      of an Apple ID. Nothing is sent to Apple. Apps last as long as the profile; JIT needs an Apple ID's certificate.</p>
-      <div class="card">${file("p12", "Certificate (.p12)", ".p12,application/x-pkcs12")}
-        ${file("profile", "Profile (.mobileprovision)", ".mobileprovision")}</div>
-      <input class="field" id="entpass" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="The .p12's password"
-        value="${esc(sheet.pass || "")}" oninput="sheet.pass = this.value">`,
-    foot: `<button class="btn" onclick="useEnterprise()">Use it</button>`,
-  };
-}
-async function useEnterprise() {
-  const password = sheet.pass || "";
-  if (!sheet.p12 || !sheet.profile) { toast("Choose the .p12 and the profile."); return; }
-  const r = await act("enterprise", { p12: sheet.p12, password, profile: sheet.profile });
-  if (!r.ok) { toast(r.message); return; }
-  closeSheet();
-  toast(r.message);
-}
 function p12Sheet() {
   return {
     title: "Import a certificate",
@@ -1636,7 +1591,6 @@ function sheetParts() {
     case "local": return { key: "local", closable: true, ...localSheet(sheet.ipa) };
     case "certs": return { key: "certs", closable: true, ...certsSheet() };
     case "shortcuts": return { key: "shortcuts", closable: true, ...shortcutsSheet() };
-    case "enterprise": return { key: "enterprise", closable: true, ...enterpriseSheet() };
     case "p12": return { key: "p12", closable: true, ...p12Sheet() };
     case "share": return { key: "share", closable: true, title: sheet.title, body: `<p class="muted">${esc(sheet.note)}</p>`,
       foot: `<button class="btn" onclick="shareFile(sheet.file)">Share</button>` };

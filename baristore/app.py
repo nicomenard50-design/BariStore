@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, enterprise, held, install, state, store
+from . import VERSION, ashell, held, install, state, store
 from .apple import anisette, gsa, portal as portal_mod
 from .device import services, session as session_mod
 from .install import Installed
@@ -63,9 +63,8 @@ class Job:
     task installed the first app (iOS opens BariStore's apps only once the
     user trusts the Apple ID); `signed`: the apps it signed and installed."""
 
-    def __init__(self, session, apple, team, udid, device_name, enterprise=None):
+    def __init__(self, session, apple, team, udid, device_name):
         self.session, self.apple, self.team, self.udid, self.device_name = session, apple, team, udid, device_name
-        self.enterprise = enterprise        # signing with the user's own certificate: no Apple ID
         self.shared = [None]
         self.first = False
         self.signed = []
@@ -102,8 +101,6 @@ class App:
         account = gsa.Account.load()
         if account:
             i["setup"].update(signed_in=True, email=account.email)
-        ent = enterprise.load()
-        i["setup"]["enterprise"] = ent.json() if ent else None
         lines = state.read_text("team").splitlines()
         if lines:
             i["setup"]["team"] = lines[0].strip()
@@ -550,9 +547,6 @@ class App:
         with self.lock:
             if self.i["setup"]["devmode"] is False:
                 raise TaskError(DEVMODE_OFF)
-        ent = enterprise.load()
-        if ent is not None:
-            return self.enterprise_job(s, ent)
         self.step("Checking your Apple ID")
         apple = self.apple()
         team = self.team_checked(apple)
@@ -563,12 +557,6 @@ class App:
             raise TaskError("This device's UDID is unknown. Pair again (Options › Pairing).")
         return Job(s, apple, team, udid, name or "iOS device")
 
-    def enterprise_job(self, s, ent):
-        with self.lock:
-            udid = s.udid or self.i["setup"]["udid"]
-            name = self.i["setup"]["device_name"]
-        return Job(s, None, portal_mod.Team(ent.team, ent.team_name, "enterprise", False), udid, name or "iOS device",
-                   ent)
 
     def downloading(self):
         """A download's progress, as the task sheet shows it."""
@@ -619,19 +607,9 @@ class App:
 
     def sign_and_install(self, job, ipa, opts, reuse, entry):
         previous = (entry.bundle_id, dict(entry.ids)) if entry.bundle_id else None
-        other = None
-        if job.enterprise is not None:
-            other = enterprise.replaced(job.enterprise, entry.original_id, install.installed(),
-                                        lambda: services.installed_apps(job.session))
-            if other not in (None, entry.name) and self.ask("choice", "Replace %s?" % other, (
-                    "This certificate signs one app only. %s replaces %s and gets its data." % (entry.name, other)),
-                    ["Replace", "Cancel"]) != "Replace":
-                raise TaskError("Cancelled: %s stays." % other)
-            prepared = enterprise.prepare_and_sign(job.enterprise, ipa, opts, previous, self.step, self.progress)
-        else:
-            ctx = install.Context(job.apple[0], job.apple[1], job.team, job.udid, job.device_name, job.session,
-                                  self.asker(), reuse, previous)
-            prepared = install.prepare_and_sign(ctx, job.shared, ipa, opts, self.step, self.progress)
+        ctx = install.Context(job.apple[0], job.apple[1], job.team, job.udid, job.device_name, job.session,
+                              self.asker(), reuse, previous)
+        prepared = install.prepare_and_sign(ctx, job.shared, ipa, opts, self.step, self.progress)
         if not entry.version:
             entry.version = prepared.version
         entry.bundle_id, entry.kind, entry.cert_serial = prepared.main_id, prepared.kind, prepared.cert_serial
@@ -661,8 +639,7 @@ class App:
         job.signed.append(entry.bundle_id)
         memory = " Apple did not add Increased Memory Limit to its profile." \
             if opts.increased_memory and not prepared.increased_memory else ""
-        trust = (" First trust %s in Settings › General › VPN & Device Management." % (
-            job.team.name if job.enterprise else "your Apple ID")) if first else ""
+        trust = " First trust your Apple ID in Settings › General › VPN & Device Management." if first else ""
         return "%s is installed.%s%s" % (entry.name, memory, trust)
 
     def finish(self, job):
@@ -713,8 +690,6 @@ class App:
         profiles, nothing signed or uploaded); the others are signed and
         installed again, one after another, with what Apple already said."""
         job = self.job()
-        if job.enterprise is not None:
-            return self.refresh_enterprise(job, entries)
         started = time.monotonic()
         self.step("Checking the certificate, App IDs and apps")
         self.ensure_shared(job)
@@ -775,23 +750,6 @@ class App:
             raise TaskError("%s%sNot refreshed: %s" % (text, " " if text else "", "; ".join(failed)))
         return text.strip()
 
-    def refresh_enterprise(self, job, entries):
-        """With the enterprise certificate there is no profile to renew: apps
-        signed with another certificate (an Apple ID's, before) are signed
-        again with it; the others last as long as its profile."""
-        others = [e for e in entries if e.cert_serial != job.enterprise.serial]
-        failed = []
-        for e in others:
-            try:
-                self.resign(job, e)
-            except Exception as err:
-                log("refresh: %s: %s" % (e.name, err))
-                failed.append("%s: %s" % (e.name, err))
-        until = time.strftime("%d %b %Y", time.localtime(job.enterprise.json()["expires"] or time.time()))
-        text = "All apps are signed until %s." % until
-        if failed:
-            raise TaskError("Not refreshed: %s" % "; ".join(failed))
-        return text
 
     def forget_missing(self, on_device):
         """Records of apps the device no longer has (deleted on its Home
@@ -1102,9 +1060,6 @@ class App:
 
     def signing_cert(self):
         """The certificate BariStore signs with (made when there is none)."""
-        ent = enterprise.load()
-        if ent is not None:
-            return portal_mod.DevCert(ent.cert_der, ent.key, ent.serial, "")
         apple = self.apple()
         team = self.team()
         self.step("Loading the signing certificate")
@@ -1208,31 +1163,6 @@ class App:
 
     # --- Options ------------------------------------------------------------------------------------
 
-    def use_enterprise(self, p12_base64, password, profile_base64):
-        """Setup's "Use an enterprise certificate": a .p12 and its profile,
-        checked and kept; installs sign with them from now on."""
-        with self.lock:
-            udid = self.i["setup"]["udid"]
-        if not udid:
-            raise TaskError("Pair this device first.")
-        try:
-            ent = enterprise.save(base64.b64decode(p12_base64, validate=True), password,
-                                  base64.b64decode(profile_base64, validate=True), udid)
-        except ValueError:
-            raise TaskError("The files were not received whole.")
-        except enterprise.EnterpriseError as e:
-            raise TaskError(str(e))
-        with self.lock:
-            self.i["setup"]["enterprise"] = ent.json()
-        until = time.strftime("%d %b %Y", time.localtime(ent.json()["expires"] or time.time()))
-        if ent.one_app():
-            return "%s signs one app until %s: each app you install replaces the last one." % (ent.team_name, until)
-        return "%s signs your apps until %s." % (ent.team_name, until)
-
-    def stop_enterprise(self):
-        enterprise.forget()
-        with self.lock:
-            self.i["setup"]["enterprise"] = None
 
     def sign_out(self):
         try:
@@ -1259,7 +1189,6 @@ class App:
                 pass
         for d in (state.path("ipas"), state.path("icons"), icons.custom_dir()):
             state.remove_tree(d)
-        enterprise.forget()
         try:
             for name in os.listdir(state.home()):
                 if name.startswith("anisette-"):
