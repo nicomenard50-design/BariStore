@@ -147,7 +147,6 @@ class Web(unittest.TestCase):
         t = threading.Thread(target=w.watch, daemon=True)
         t.start()
         t.join(10)
-        web.Share.port = self.port
         self.assertEqual(made, [1])
 
     def test_the_same_port_after_a_restart(self):
@@ -162,7 +161,6 @@ class Web(unittest.TestCase):
             c.getresponse().read()
             c.close()
         w.stop()
-        web.Share.port = self.port          # the store's own server again
         self.assertEqual(main.free_port(port), port)
 
     def test_listener_made_again(self):
