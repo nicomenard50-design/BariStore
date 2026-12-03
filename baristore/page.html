@@ -1863,7 +1863,6 @@ function render() {
   renderSheet();
   loadAppIds();
 }
-let selfChecked = false;
 function placeLens() {
   const on = $("#tabs button.on"), lens = $("#tabs .lens");
   if (!on || !lens || !on.offsetWidth) return;
@@ -1932,8 +1931,6 @@ function switchTab(t) {
   if (changed) { const root = $("#root"); root.classList.remove("view-enter"); void root.offsetWidth; root.classList.add("view-enter"); }
   window.scrollTo(0, 0);
   if (t === "options") loadCacheSize();
-  // Once per page: is a newer BariStore published?
-  if (t === "apps" && !selfChecked) { selfChecked = true; act("check_self_update"); }
 }
 let appIdsError = "", appIdsLoading = false;
 /** The App IDs (My Apps, install sheets): asked for when shown and not known yet. */

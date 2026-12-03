@@ -1,34 +1,31 @@
 #!/bin/sh
-# BariStore for a-Shell and a-Shell mini (the website's install line, https://barismd.github.io/BariStore/):
-#   curl -fsSL https://barismd.github.io/BariStore/install.sh | sh
+# BariStore for a-Shell and a-Shell mini (the install line):
+#   curl -fsSL https://raw.githubusercontent.com/nicomenard50-design/BariStore/main/docs/install.sh | sh
 # Puts BariStore in Documents/.baristore/app and the `baristore` command in
 # Documents/bin (a-Shell looks for commands there). Run it again to install
 # the newest build; `baristore update` does the same from BariStore.
+#
+# What is installed is a fixed release: the file LATEST on main names its
+# version, and the code comes from the tag v<version>, never from a branch.
 #
 # a-Shell's `sh` without -c is dash, so a piped script runs as it is. No `exit`
 # in a-Shell (it could close a-Shell's window), no `cd` (the terminal would
 # stay in the folder it went to), no `python3 -c` (ios_system joins and splits
 # a command's arguments again). The store is not started from here: it would
-# read this pipe instead of the terminal.
-#
-# Open Minis's old line (wget -qO- <this address> | sh) and rootshell's
-# (sh -c "$(curl -fsSL <this address>)") reach this script too: BariStore is
-# no longer installed there (owner, 2026-12-01). An install there keeps
-# working and updating (1.1.3, 1.2.4, from the releases), and its Options ›
-# Switch to a-Shell brings everything here. a-Shell names itself in
+# read this pipe instead of the terminal. a-Shell names itself in
 # TERM_PROGRAM, as BariStore reads it (baristore/ashell.py); a-Shell mini too.
 
+REPOSITORY="nicomenard50-design/BariStore"
+LINE="curl -fsSL https://raw.githubusercontent.com/$REPOSITORY/main/docs/install.sh | sh"
+
 if [ "$TERM_PROGRAM" != "a-Shell" ]; then
-  echo "BariStore now runs in a-Shell or a-Shell mini (free on the App Store)."
+  echo "BariStore runs in a-Shell or a-Shell mini (free on the App Store)."
   echo "Open one of them and run this line there:"
-  echo "  curl -fsSL https://barismd.github.io/BariStore/install.sh | sh"
-  echo "BariStore already on Open Minis or rootshell? It keeps working and updating."
-  echo "Its Options > Switch to a-Shell takes everything along: no setup again."
+  echo "  $LINE"
   exit 0
 fi
 
 DOCS="$HOME/Documents"
-TARBALL="${BARISTORE_TARBALL:-https://codeload.github.com/barismd/BariStore/tar.gz/refs/heads/main}"
 APP="$DOCS/.baristore/app"
 WORK="$DOCS/.baristore/install"
 
@@ -38,8 +35,16 @@ if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
   echo "Cannot write in $DOCS."
   ok=0
 fi
+TARBALL="$BARISTORE_TARBALL"
+if [ "$ok" = 1 ] && [ -z "$TARBALL" ]; then
+  VERSION="$(curl -fsSL "https://raw.githubusercontent.com/$REPOSITORY/main/LATEST" | tr -d ' \r\n')"
+  case "$VERSION" in
+    ""|*[!0-9a-z.-]*) echo "The newest version cannot be read: check the connection and run the line again."; ok=0;;
+    *) TARBALL="https://codeload.github.com/$REPOSITORY/tar.gz/refs/tags/v$VERSION";;
+  esac
+fi
 if [ "$ok" = 1 ]; then
-  echo "Downloading BariStore..."
+  echo "Downloading BariStore $VERSION..."
   curl -fsSL -o "$WORK/baristore.tar.gz" "$TARBALL" || { echo "The download failed: check the connection and run the line again."; ok=0; }
 fi
 if [ "$ok" = 1 ]; then
@@ -51,6 +56,10 @@ if [ "$ok" = 1 ]; then
     [ -f "$d/__init__.py" ] && [ -f "$d/command.py" ] && SRC="$d"
   done
   [ -n "$SRC" ] || { echo "The download holds no BariStore."; ok=0; }
+fi
+if [ "$ok" = 1 ] && [ -n "$VERSION" ] && ! grep -q "^VERSION = \"$VERSION\"" "$SRC/__init__.py"; then
+  echo "The download is not BariStore $VERSION: nothing was changed."
+  ok=0
 fi
 if [ "$ok" = 1 ]; then
   rm -rf "$APP.old"
@@ -65,8 +74,8 @@ if [ "$ok" = 1 ]; then
 fi
 rm -rf "$WORK"
 if [ "$ok" = 1 ]; then
-  # The pairing tool this branch held before (its pairing is taken over by BariStore at its first start).
+  # The pairing tool an early a-Shell build held (its pairing is taken over by BariStore at its first start).
   rm -rf "$DOCS/BariStore/pair.py" "$DOCS/BariStore/page.html" "$DOCS/BariStore/pairing"
   python3 "$DOCS/bin/baristore" --version
-  echo "Installed. Type baristore and press Return to open the store."
+  echo "Installed. Type baristore and press Return to open it."
 fi

@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # a-Shell's own cryptography (3.4.8, no Rust) and a current one.
+        cryptography: ["3.4.8", "latest"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install what a-Shell ships
+        run: |
+          if [ "${{ matrix.cryptography }}" = latest ]; then pip install -q cryptography pillow
+          else pip install -q "cryptography==${{ matrix.cryptography }}" pillow; fi
+      - name: Tests
+        run: |
+          failed=0
+          for t in tests/test_*.py; do echo "::group::$t"; python3 -I "$t" || failed=1; echo "::endgroup::"; done
+          exit $failed

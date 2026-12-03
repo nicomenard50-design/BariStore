@@ -2,9 +2,8 @@
 the device it runs on, signs apps with a free Apple ID and installs them,
 all on the device itself. Python 3 as a-Shell has it (docs/how-it-works.md)."""
 
-VERSION = "1.3.2"
+VERSION = "2.0.0-alpha.1"
 
-# Where this build is published: the branch `baristore update` and the
-# install line take it from.
-REPOSITORY = "barismd/BariStore"
-BRANCH = "main"
+# Where this build is published. The file LATEST on main names the newest
+# version; its code comes from the tag v<that version>, never from a branch.
+REPOSITORY = "nicomenard50-design/BariStore"

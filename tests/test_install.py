@@ -18,8 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 
-def tarball(version=None, prefix="BariStore-main"):
-    """GitHub's tarball of the branch, from this checkout (optionally with
+def tarball(version=None, prefix="BariStore-2.0.0"):
+    """GitHub's tarball of a tag, from this checkout (optionally with
     another VERSION)."""
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as t:
@@ -112,14 +112,11 @@ class Install(unittest.TestCase):
         self.assertTrue(os.path.isdir(os.path.join(self.docs, ".baristore")))
 
     def test_nothing_outside_a_shell(self):
-        # Open Minis's and rootshell's lines reach the same script: it says where BariStore went.
+        # Outside a-Shell the script installs nothing and gives the line to run there.
+        line = "curl -fsSL https://raw.githubusercontent.com/nicomenard50-design/BariStore/main/docs/install.sh | sh"
         out = self.install(TERM_PROGRAM="")
-        self.assertIn("BariStore now runs in a-Shell", out)
-        self.assertIn("Switch to a-Shell", out)
-        self.assertEqual(os.listdir(self.docs), [])
-        r = subprocess.run(["sh", "-c", open(os.path.join(ROOT, "docs", "install.sh")).read()], capture_output=True,
-                           env=self.env(TERM_PROGRAM="rootshell"), cwd=self.docs, timeout=60)
-        self.assertIn("curl -fsSL https://barismd.github.io/BariStore/install.sh | sh", r.stdout.decode())
+        self.assertIn("BariStore runs in a-Shell", out)
+        self.assertIn(line, out)
         self.assertEqual(os.listdir(self.docs), [])
 
     def test_failed_download_keeps_the_install(self):
@@ -174,7 +171,7 @@ class Update(unittest.TestCase):
 
     def update(self, published, tar_version):
         base = "http://127.0.0.1:%d" % self.server.server_address[1]
-        Serve.files = {"/init": ('VERSION = "%s"\n' % published).encode(), "/tar": tarball(tar_version)}
+        Serve.files = {"/LATEST": ("%s\n" % published).encode(), "/tar/v%s" % published: tarball(tar_version)}
         # The install is imported through a link to HOME, as iOS names /private/var/mobile/… /var/mobile/….
         link = os.path.join(tempfile.mkdtemp(prefix="baristore-var-"), "home")
         os.symlink(self.home, link)
@@ -182,12 +179,12 @@ class Update(unittest.TestCase):
             "import os, sys\n"
             "sys.path.insert(0, os.path.join(%r, 'Documents', '.baristore', 'app'))\n"
             "from baristore import update\n"
-            "update.VERSION_URL = %r\n"
+            "update.LATEST_URL = %r\n"
             "update.TARBALL_URL = %r\n"
             "try:\n"
             "    print('RESULT', update.download_and_replace(lambda s: None))\n"
             "except RuntimeError as e:\n"
-            "    print('ERROR', e)\n" % (link, base + "/init", base + "/tar"))
+            "    print('ERROR', e)\n" % (link, base + "/LATEST", base + "/tar/v%s"))
         r = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, env=self.env, timeout=60)
         return r.stdout.decode().strip() + r.stderr.decode()
 

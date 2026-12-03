@@ -1,6 +1,6 @@
-"""`baristore update` and Options › Update BariStore: the newest build of
-the branch BariStore is published on (`BRANCH`), its package taken from
-GitHub's tarball of the branch, checked (its version, every file compiles)
+"""`baristore update` and Options › Update BariStore: the version LATEST on
+main names, its package taken from GitHub's tarball of the tag v<version>
+(a tag, not a branch: what is installed is a fixed release), checked (its version, every file compiles)
 and put in place of the installed one in one rename; the running store then
 starts again into it at the same address (main.py), as Open Minis's
 supervisor did."""
@@ -11,11 +11,12 @@ import re
 import shutil
 import tarfile
 
-from . import BRANCH, REPOSITORY, VERSION, http, state, store
+from . import REPOSITORY, VERSION, http, state, store
 from .log import line as log
 
-VERSION_URL = "https://raw.githubusercontent.com/%s/%s/baristore/__init__.py" % (REPOSITORY, BRANCH)
-TARBALL_URL = "https://codeload.github.com/%s/tar.gz/refs/heads/%s" % (REPOSITORY, BRANCH)
+LATEST_URL = "https://raw.githubusercontent.com/%s/main/LATEST" % REPOSITORY
+# The tarball of tag v<version> (%%s: the version).
+TARBALL_URL = "https://codeload.github.com/%s/tar.gz/refs/tags/v%%s" % REPOSITORY
 
 
 def app_dir():
@@ -39,20 +40,20 @@ def version_in(text):
 
 
 def published():
-    """The version the branch holds now."""
+    """The version LATEST names now."""
     try:
-        r = store.client().get(VERSION_URL, headers={"Cache-Control": "no-cache"})
+        r = store.client().get(LATEST_URL, headers={"Cache-Control": "no-cache"})
         text = r.text()
     except http.HttpError as e:
         raise RuntimeError("the newest build cannot be asked for: %s" % e) from e
-    version = version_in(text) if r.ok else None
-    if not version or key(version) is None:
-        raise RuntimeError("the branch has no BariStore build (HTTP %d)" % r.status)
+    version = text.strip() if r.ok else ""
+    if key(version) is None:
+        raise RuntimeError("no BariStore release is published (HTTP %d)" % r.status)
     return version
 
 
 def newer_available():
-    """Whether the branch holds a newer build than this one."""
+    """Whether a newer build than this one is published."""
     return key(published()) > key(VERSION)
 
 
@@ -71,7 +72,7 @@ def download_and_replace(step):
         raise RuntimeError("BariStore runs from %s, not from its install: update that copy itself." % here)
     step("Downloading BariStore %s" % version)
     try:
-        r = store.client().get(TARBALL_URL, timeout=300)
+        r = store.client().get(TARBALL_URL % version, timeout=300)
         if not r.ok:
             r.read()
             raise RuntimeError("download failed: HTTP %d" % r.status)
@@ -119,7 +120,7 @@ def download_and_replace(step):
 
 
 def unpack(data, into):
-    """The package folder of GitHub's tarball (<repo>-<branch>/baristore/…)
+    """The package folder of GitHub's tarball (<repo>-<version>/baristore/…)
     into `into`/baristore, nothing else, no path out of it."""
     count = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:

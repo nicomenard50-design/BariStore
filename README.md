@@ -5,8 +5,7 @@
 <p align="center"><b>An app store for iPhone and iPad that needs no computer.</b><br>
 Install, refresh and update sideloaded apps with a free Apple ID.</p>
 
-<p align="center"><a href="https://barismd.github.io/BariStore/">Website</a> ·
-<a href="#install">Install</a> ·
+<p align="center"><a href="#install">Install</a> ·
 <a href="docs/shortcut.md">Shortcuts</a> ·
 <a href="docs/how-it-works.md">How it works</a></p>
 
@@ -14,12 +13,6 @@ Install, refresh and update sideloaded apps with a free Apple ID.</p>
 > BariStore runs in [a-Shell](https://apps.apple.com/app/id1473805438) or
 > [a-Shell mini](https://apps.apple.com/app/id1543537943). Coming from Open Minis or rootshell?
 > [About users on Minis & rootshell](docs/switching.md).
-
-<p align="center">
-<img src="docs/screens/featured.jpg" width="200" alt="Featured">&nbsp;
-<img src="docs/screens/app.jpg" width="200" alt="An app">&nbsp;
-<img src="docs/screens/my-apps.jpg" width="200" alt="My Apps">
-</p>
 
 ## Install
 
@@ -31,7 +24,7 @@ On an iPhone or iPad with iOS 27 or newer:
 2. Paste this line into a-Shell:
 
    ```sh
-   curl -fsSL https://barismd.github.io/BariStore/install.sh | sh
+   curl -fsSL https://raw.githubusercontent.com/nicomenard50-design/BariStore/main/docs/install.sh | sh
    ```
 
 3. Type `baristore`. The store opens and guides you through the rest.
