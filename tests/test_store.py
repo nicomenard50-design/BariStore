@@ -1,11 +1,9 @@
 """main 1.2.3's own unit tests for what the a-Shell build shares with it:
-sources and the catalog, install's identifiers and LiveContainer's
-certificate URL, App ID labels, anisette claims, the developer portal, the
+sources and the catalog, install's identifiers, App ID labels, anisette claims, the developer portal, the
 log's trim, the second factor's menu, the HTTP client.
 
     python3 -I tests/test_store.py"""
 
-import base64
 import io
 import os
 import socket
@@ -14,7 +12,6 @@ import sys
 import threading
 import time
 import unittest
-import urllib.parse
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,7 +19,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import helpers  # noqa: E402
 from baristore import app as app_mod, crypto, http, install, log, store  # noqa: E402
 from baristore.apple import anisette, gsa, portal  # noqa: E402
-from baristore.sign import bundle, p12  # noqa: E402
+from baristore.sign import bundle  # noqa: E402
 
 SRC = {"url": "https://s", "name": "S", "error": ""}
 
@@ -147,40 +144,6 @@ class Store(unittest.TestCase):
 
 
 class Install(unittest.TestCase):
-    def test_livecontainer_url_round_trips(self):
-        url = install.livecontainer_certificate_url(bytes([0xFB, 0xFF, 0xBF, 0x00, 0x3E]), "a b&c")
-        self.assertEqual(url, "livecontainer://certificate?cert=%2B%2F%2B%2FAD4%3D&password=a%20b%26c")
-        pw = install.p12_password()
-        self.assertEqual(len(pw), 10)
-        self.assertTrue(all(c.isascii() and c.isalnum() and c not in "lo01i" for c in pw))
-
-    def test_livecontainer_url_carries_a_usable_p12(self):
-        d = helpers.scratch("lc")
-        key_path, cert_path = os.path.join(d, "k.pem"), os.path.join(d, "c.der")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj",
-                        "/CN=Apple Development: Test/OU=TEAMID1234", "-days", "1", "-outform", "DER",
-                        "-keyout", key_path, "-out", cert_path], check=True, capture_output=True)
-        from cryptography.hazmat.primitives.serialization import load_pem_private_key
-        with open(key_path, "rb") as f:
-            key = load_pem_private_key(f.read(), None, crypto.BACKEND)
-        with open(cert_path, "rb") as f:
-            der = f.read()
-        password = install.p12_password()
-        data = p12.pkcs12(der, key, password, "BariStore")
-        url = install.livecontainer_certificate_url(data, password)
-        query = url[len("livecontainer://certificate?"):]
-        field = lambda name: urllib.parse.unquote(next(kv[len(name) + 1:] for kv in query.split("&")
-                                                     if kv.startswith(name + "=")))
-        self.assertEqual(field("password"), password)
-        self.assertEqual(base64.b64decode(field("cert")), data)
-        path = os.path.join(d, "lc.p12")
-        with open(path, "wb") as f:
-            f.write(data)
-        out = subprocess.run(["openssl", "pkcs12", "-in", path, "-passin", "pass:" + password, "-nodes"],
-                             capture_output=True, text=True)
-        self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertTrue("OU = TEAMID1234" in out.stdout or "OU=TEAMID1234" in out.stdout)
-
     def test_new_app_ids_never_take_an_apps_place(self):
         self.assertEqual(install.fresh_identifier("com.a.b", "T1", []), "com.a.b.T1")
         self.assertEqual(install.fresh_identifier("com.a.b", "T1", ["com.x.y.T1"]), "com.a.b.T1")
@@ -193,39 +156,6 @@ class Install(unittest.TestCase):
         for bad in ("app", ".com.me", "com..me", "com.me.", "com.me/app", "com.me app", ""):
             with self.assertRaises(install.InstallError, msg=bad):
                 install.custom_identifier(bad, "T1")
-
-    def test_copies_share_livecontainers_group(self):
-        install.save_installed([])
-        with self.assertRaises(install.InstallError):
-            install.livecontainer_group("T1")
-        install.save_installed([install.Installed(bundle_id="com.kdt.livecontainer.T1", kind=install.LIVECONTAINER)])
-        self.assertEqual(install.livecontainer_group("T1"), "group.com.kdt.livecontainer.T1")
-        self.assertEqual(install.group_for("com.kdt.livecontainer", "T1", _NoSideStore()),
-                         install.livecontainer_group("T1"))
-        install.save_installed([install.Installed(bundle_id="com.kdt.livecontainer.T1",
-                                                  kind=install.LIVECONTAINER_SIDESTORE)])
-        self.assertEqual(install.livecontainer_group("T1"), "group.com.SideStore.SideStore.T1")
-        install.save_installed([])
-
-    def test_kinds_of_old_entries(self):
-        e = install.Installed(bundle_id="com.kdt.livecontainer.T", original_id="com.kdt.livecontainer",
-                              name="LiveContainer", source_url="https://github.com/LiveContainer/LiveContainer/"
-                                                               "releases/download/nightly/LiveContainer.ipa")
-        self.assertEqual(install.guess_kind(e), install.LIVECONTAINER)
-        e.source_url = e.source_url.replace("LiveContainer.ipa", "LiveContainer+SideStore.ipa")
-        self.assertEqual(install.guess_kind(e), install.LIVECONTAINER_SIDESTORE)
-        e.original_id = "dev.whetstone.jitprobe"
-        self.assertEqual(install.guess_kind(e), "")
-        e.original_id = "com.rileytestut.AltStore.Beta"
-        self.assertEqual(install.guess_kind(e), "")
-        self.assertTrue(not install.reads_pairing_file(install.LIVECONTAINER)
-                        and install.reads_pairing_file(install.LIVECONTAINER_SIDESTORE))
-
-
-class _NoSideStore:
-    """An IPA without SideStore's framework, for group_for."""
-    files = {}
-
 
 class Labels(unittest.TestCase):
     def test_app_id_labels(self):

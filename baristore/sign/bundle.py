@@ -68,7 +68,7 @@ class Signing:
 
 class Plan:
     """`bundles`: Signing by bundle dir (frameworks need none); `info_edits`:
-    extra Info.plist keys by bundle dir (ALTAppGroups, ALTCertificateID…);
+    extra Info.plist keys by bundle dir;
     `add_files`: [(path, bytes)] to add or replace."""
 
     def __init__(self, identity, bundles=None, info_edits=None, add_files=None):
@@ -429,76 +429,6 @@ class Ipa:
 COPY_LEAVES_OUT = ("PlugIns/", "Frameworks/SideStoreSupport.framework/", "Frameworks/SideStore.framework/",
                    "Frameworks/SideStoreApp.framework/", "Intents.intentdefinition", "ViewApp.intentdefinition",
                    "Metadata.appintents/", "Metadata.appintents")
-
-
-def new_uuid(macho):
-    """The Mach-O with a new LC_UUID in each architecture (as LiveContainer's
-    LCChangeMachOUUID: two copies of one app must not share it)."""
-    data = bytearray(macho)
-
-    def thin(at):
-        if data[at:at + 4] != b"\xcf\xfa\xed\xfe":
-            return
-        ncmds = int.from_bytes(data[at + 16:at + 20], "little")
-        off = at + 32
-        for _ in range(ncmds):
-            cmd, size = int.from_bytes(data[off:off + 4], "little"), int.from_bytes(data[off + 4:off + 8], "little")
-            if cmd == 0x1B and size >= 24:
-                data[off + 8:off + 24] = os.urandom(16)
-            if size < 8:
-                return
-            off += size
-
-    if data[:4] == b"\xca\xfe\xba\xbe":
-        for i in range(int.from_bytes(data[4:8], "big")):
-            thin(int.from_bytes(data[8 + i * 20 + 8:8 + i * 20 + 12], "big"))
-    else:
-        thin(0)
-    return bytes(data)
-
-
-def livecontainer_copy(ipa, name, team):
-    """LiveContainer2 or LiveContainer3 made from LiveContainer as LiveContainer
-    makes them (LCUtils.m, archiveIPAWithBundleName), for a store it does not
-    know: it offers its own copies only when SideStore or AltStore installed
-    it, and hands them to their URL schemes, which a-Shell cannot answer. The
-    copies find each other by their URL schemes (livecontainer2, …) and share
-    LiveContainer's app group (the same team)."""
-    app = ipa.main_app()
-    info = dict(app.info)
-    info["CFBundleDisplayName"] = info["CFBundleName"] = name
-    info["CFBundleIdentifier"] = "com.kdt.%s" % name
-    types = info.get("CFBundleURLTypes")
-    first = dict(types[0]) if isinstance(types, list) and types and isinstance(types[0], dict) else {}
-    first["CFBundleURLSchemes"] = [name.lower()]
-    info["CFBundleURLTypes"] = [first]
-    for key in ("UTExportedTypeDeclarations", "INIntentsSupported", "NSUserActivityTypes"):
-        info.pop(key, None)
-    info["CFBundleIconName"] = "AppIconGrey"
-    for key, files in (("CFBundleIcons", ["AppIconGrey60x60"]), ("CFBundleIcons~ipad", ["AppIconGrey60x60",
-                                                                                       "AppIconGrey76x76"])):
-        icons_d = dict(info.get(key)) if isinstance(info.get(key), dict) else {}
-        icons_d["CFBundlePrimaryIcon"] = {"CFBundleIconFiles": files, "CFBundleIconName": "AppIconGrey"}
-        info[key] = icons_d
-    info["PrimaryLiveContainerTeamId"] = team
-    gone = tuple(app.dir + "/" + p for p in COPY_LEAVES_OUT)
-    ipa.files = {p: e for p, e in ipa.files.items() if not p.startswith(gone)}
-    ipa.order = [p for p in ipa.order if not p.startswith(gone)]
-    # The executable takes the copy's name and a new UUID (read whole: it is small, and changed).
-    old, new = app.dir + "/" + app.executable, app.dir + "/" + name
-    entry = ipa.files.pop(old)
-    if entry.raw is not None:
-        z = archive(ipa.path)
-        try:
-            data = z.read(entry.raw)
-        finally:
-            z.close()
-    else:
-        data = entry.data
-    ipa.order = [new if p == old else p for p in ipa.order]
-    ipa.files[new] = Entry(new_uuid(data), entry.mode)
-    info["CFBundleExecutable"] = name
-    ipa.write_info(app.dir, info)
 
 
 def replace_icon(ipa, app, picture):

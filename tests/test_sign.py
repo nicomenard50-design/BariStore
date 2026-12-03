@@ -19,7 +19,7 @@ import helpers  # noqa: E402
 from helpers import blob_at, fat, identity, macho, make_ipa, scratch
 
 from baristore import der
-from baristore.sign import bundle, codesign, p12
+from baristore.sign import bundle, codesign
 
 
 def info(id, exe, extra=None):
@@ -235,140 +235,6 @@ class Bundles(unittest.TestCase):
                 ia, ib = plistlib.loads(zr.read("Payload/A.app/Info.plist")), plistlib.loads(
                     zp.read("Payload/A.app/Info.plist"))
                 self.assertEqual(ia, ib)
-        helpers.rmtree(d)
-
-
-def with_uuid(m):
-    """A thin Mach-O from macho() with an LC_UUID added after its load commands."""
-    d = bytearray(m)
-    ncmds, size = struct.unpack_from("<II", d, 16)
-    at = 32 + size
-    struct.pack_into("<II", d, at, 0x1B, 24)
-    d[at + 8:at + 24] = bytes(range(16))
-    struct.pack_into("<II", d, 16, ncmds + 1, size + 24)
-    return bytes(d)
-
-
-def uuid_of(m):
-    ncmds = struct.unpack_from("<I", m, 16)[0]
-    off = 32
-    for _ in range(ncmds):
-        cmd, size = struct.unpack_from("<II", m, off)
-        if cmd == 0x1B:
-            return m[off + 8:off + 24]
-        off += size
-    return None
-
-
-class LiveContainerCopies(unittest.TestCase):
-    """LiveContainer2 / LiveContainer3 made from LiveContainer as LiveContainer
-    makes them (LCUtils.m, archiveIPAWithBundleName)."""
-
-    def test_copy(self):
-        ident, _, _ = identity()
-        lc = {"CFBundleIdentifier": "com.kdt.livecontainer", "CFBundleExecutable": "LiveContainer",
-              "CFBundleName": "LiveContainer", "CFBundleShortVersionString": "3.8.0",
-              "CFBundleURLTypes": [{"CFBundleURLName": "com.kdt.livecontainer", "CFBundleURLSchemes": ["livecontainer", "sidestore"]},
-                                   {"CFBundleURLSchemes": ["other"]}],
-              "UTExportedTypeDeclarations": [{"UTTypeIdentifier": "x"}], "INIntentsSupported": ["a"],
-              "NSUserActivityTypes": ["b"], "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconName": "AppIcon"}}}
-        exe = with_uuid(macho(0x8000))
-        src = os.path.join(scratch("lc"), "LiveContainer.ipa")
-        make_ipa(src, [("Payload/LiveContainer.app/Info.plist", plistlib.dumps(lc), 0o644),
-                       ("Payload/LiveContainer.app/LiveContainer", exe, 0o755),
-                       ("Payload/LiveContainer.app/PlugIns/W.appex/Info.plist", info("com.kdt.livecontainer.W", "W"), 0o644),
-                       ("Payload/LiveContainer.app/PlugIns/W.appex/W", macho(0x8000), 0o755),
-                       ("Payload/LiveContainer.app/Frameworks/SideStore.framework/Info.plist", info("com.SideStore", "SideStore"), 0o644),
-                       ("Payload/LiveContainer.app/Frameworks/SideStore.framework/SideStore", macho(0x8000), 0o755),
-                       ("Payload/LiveContainer.app/Intents.intentdefinition", b"x", 0o644),
-                       ("Payload/LiveContainer.app/Metadata.appintents/extract.actionsdata", b"x", 0o644),
-                       ("Payload/LiveContainer.app/AppIconGrey60x60@2x.png", b"png", 0o644)])
-        ipa = bundle.Ipa(src)
-        bundle.livecontainer_copy(ipa, "LiveContainer2", "TEAM123456")
-        main = ipa.main_app()
-        i = main.info
-        self.assertEqual((main.id, main.name, main.executable), ("com.kdt.LiveContainer2", "LiveContainer2", "LiveContainer2"))
-        self.assertEqual(i["CFBundleURLTypes"], [{"CFBundleURLName": "com.kdt.livecontainer", "CFBundleURLSchemes": ["livecontainer2"]}])
-        self.assertEqual(i["PrimaryLiveContainerTeamId"], "TEAM123456")
-        self.assertEqual(i["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconFiles"], ["AppIconGrey60x60"])
-        for key in ("UTExportedTypeDeclarations", "INIntentsSupported", "NSUserActivityTypes"):
-            self.assertNotIn(key, i)
-        self.assertEqual(sorted(ipa.files), ["Payload/LiveContainer.app/AppIconGrey60x60@2x.png",
-                                             "Payload/LiveContainer.app/Info.plist",
-                                             "Payload/LiveContainer.app/LiveContainer2"])
-        changed = ipa.files["Payload/LiveContainer.app/LiveContainer2"].data
-        self.assertEqual(len(changed), len(exe))
-        self.assertNotEqual(uuid_of(changed), uuid_of(exe))
-        self.assertEqual(changed[:16] + changed[uuid_at(exe) + 16:], exe[:16] + exe[uuid_at(exe) + 16:])
-        # It signs and packs like any app.
-        out = os.path.join(scratch("lc2"), "out.ipa")
-        plan = bundle.Plan(ident, {main.dir: bundle.Signing("com.kdt.LiveContainer2.TEAM123456", b"profile",
-                                                            {"application-identifier": "TEAM123456.com.kdt.LiveContainer2.TEAM123456"})})
-        ipa.write(bundle.sign(ipa, plan, out))
-        with zipfile.ZipFile(out) as z:
-            self.assertIsNone(z.testzip())
-            assert_pages(self, z.read("Payload/LiveContainer.app/LiveContainer2"), "LiveContainer2")
-            signed = plistlib.loads(z.read("Payload/LiveContainer.app/Info.plist"))
-        self.assertEqual(signed["CFBundleIdentifier"], "com.kdt.LiveContainer2.TEAM123456")
-        self.assertEqual(signed["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["livecontainer2"])
-
-    def test_options_carry_the_copy(self):
-        from baristore import install
-        o = install.Options.of({"copy": "LiveContainer3"})
-        self.assertEqual(o.json()["copy"], "LiveContainer3")
-        self.assertEqual(install.Options.of({"copy": "Anything"}).copy, "")
-        e = install.Installed(options={"copy": "LiveContainer2"})
-        self.assertEqual(e.signing_options().copy, "LiveContainer2")
-
-
-def uuid_at(m):
-    ncmds = struct.unpack_from("<I", m, 16)[0]
-    off = 32
-    for _ in range(ncmds):
-        cmd, size = struct.unpack_from("<II", m, off)
-        if cmd == 0x1B:
-            return off + 8
-        off += size
-    return None
-
-
-class P12(unittest.TestCase):
-    def test_openssl_both_ways(self):
-        """Ours opens with OpenSSL (its MAC checked: a wrong password is
-        refused), and OpenSSL 3's opens here, with its password only."""
-        d = scratch("p12")
-        key, cert = os.path.join(d, "k.pem"), os.path.join(d, "c.pem")
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=Test", "-days",
-                        "1", "-keyout", key, "-out", cert], check=True, capture_output=True)
-        cert_der = subprocess.run(["openssl", "x509", "-in", cert, "-outform", "DER"], check=True,
-                                  capture_output=True).stdout
-        from cryptography.hazmat.primitives import serialization
-        with open(key, "rb") as f:
-            k = serialization.load_pem_private_key(f.read(), None)
-        ours = os.path.join(d, "ours.p12")
-        with open(ours, "wb") as f:
-            f.write(p12.pkcs12(cert_der, k, "A1B2C3D4-MACHINE", "BariStore"))
-        r = subprocess.run(["openssl", "pkcs12", "-in", ours, "-passin", "pass:A1B2C3D4-MACHINE", "-nodes"],
-                           capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("friendlyName: BariStore", r.stdout)
-        self.assertIn("BEGIN PRIVATE KEY", r.stdout)
-        self.assertNotEqual(subprocess.run(["openssl", "pkcs12", "-in", ours, "-passin", "pass:wrong", "-nodes"],
-                                           capture_output=True).returncode, 0)
-        with open(ours, "rb") as f:
-            c, back = p12.open_p12(f.read(), "A1B2C3D4-MACHINE")
-        self.assertEqual(c, cert_der)
-        self.assertEqual(back.private_numbers(), k.private_numbers())
-        theirs = os.path.join(d, "o.p12")
-        subprocess.run(["openssl", "pkcs12", "-export", "-inkey", key, "-in", cert, "-passout", "pass:secret",
-                        "-out", theirs], check=True, capture_output=True)
-        with open(theirs, "rb") as f:
-            data = f.read()
-        self.assertEqual(p12.open_p12(data, "secret")[0], cert_der)
-        with self.assertRaises(p12.P12Error):
-            p12.open_p12(data, "wrong")
-        with self.assertRaises(p12.P12Error):
-            p12.open_p12(b"not a p12", "x")
         helpers.rmtree(d)
 
 

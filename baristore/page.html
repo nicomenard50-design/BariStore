@@ -197,8 +197,6 @@ input.picker { position: fixed; left: -9999px; top: 0; opacity: 0; }
 .gear { width: 30px; height: 30px; border-radius: 50%; background: var(--chip); color: var(--muted); display: grid; place-items: center; flex: none; }
 .gear svg { width: 17px; height: 17px; }
 .tag { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 6px; }
-.secret { font: 600 22px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .06em; text-align: center; padding: 12px;
-  background: var(--chip); border-radius: 12px; margin: 10px 0; user-select: all; -webkit-user-select: all; }
 /* The Picture in Picture source: rendered (never inside anything hidden), but too small and faint to see. */
 #pipwrap { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; overflow: hidden; opacity: .02; pointer-events: none; }
 #pipwrap canvas, #pipwrap video { width: 2px; height: 2px; }
@@ -391,7 +389,6 @@ function dateText(unix, year) {
  *  limits. Unknown until BariStore asked Apple: free. */
 function freeTeam() { return S.setup.free !== false; }
 /** Apps that read BariStore's pairing file (install.rs reads_pairing_file). */
-const PAIRING_KINDS = ["sidestore", "altstore", "livecontainer+sidestore", "stikdebug"];
 const tabIcons = {
   featured: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6.1.6-4.6 4.1 1.3 6-5.4-3.1-5.4 3.1 1.3-6-4.6-4.1 6.1-.6z"/></svg>',
   apps: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>',
@@ -475,8 +472,8 @@ function login() {
 }
 
 // ---------------------------------------------------------------- Picture in Picture
-// iOS stops a-Shell when it is not in front unless it plays something. Two tasks go on behind another app:
-// pairing (Settings) and Install to LiveContainer of an added IPA (LiveContainer downloads it from BariStore). Their tap starts a Picture in Picture of this canvas:
+// iOS stops a-Shell when it is not in front unless it plays something. One task goes on behind another app:
+// pairing (Settings). Its tap starts a Picture in Picture of this canvas:
 // it keeps a-Shell running and shows how the task goes, the pairing code above all (a-Shell cannot post
 // notifications). a-Shell's web view plays video only full screen on an iPhone (no allowsInlineMediaPlayback):
 // so Picture in Picture is asked for on the paused video first, then it plays (inside the Picture in Picture);
@@ -558,7 +555,7 @@ function toPip() {
     else if (pipVid.requestPictureInPicture) pipVid.requestPictureInPicture().catch(() => {});
   } catch (e) {}
 }
-/** Called straight from a tap: kind "pair" or "lc". */
+/** Called straight from a tap: kind "pair". */
 function startPip(kind) {
   pipWanted = kind; pipSince = Date.now(); pipDoneAt = 0; pipSeen = false;
   pipDraw(); toPip(); pipVid.play().catch(() => {});
@@ -622,7 +619,7 @@ async function actWithPip(kind, action, extra) {
   if (!r.ok) { stopPip(); toast(r.message); }
   return r;
 }
-const PIP_ACTIONS = { pair: "pair", lc_install_local: "lc" };
+const PIP_ACTIONS = { pair: "pair" };
 function startPairing() { actWithPip("pair", "pair"); }
 
 // ---------------------------------------------------------------- featured
@@ -881,7 +878,7 @@ function installOptionsHtml(app) {
   return `<h2>Options</h2>
     <div class="card">
       ${toggleRow("opt:remove_extensions", "Remove extensions", `${freeTeam() ? "Uses fewer App IDs (a free Apple ID has 10). " : ""}Widgets and share sheets of this app stop working.`, opts.remove_extensions)}
-      ${toggleRow("opt:increased_memory", "Increased Memory Limit", `More memory for emulators and LiveContainer, where the device supports it.`, opts.increased_memory)}
+      ${toggleRow("opt:increased_memory", "Increased Memory Limit", `More memory for emulators, where the device supports it.`, opts.increased_memory)}
       <div class="row">${iconHtml(shown)}<div class="grow"><div>App icon</div>
         <div class="muted small">${opts.icon ? "Your picture" : "The app's own"}</div></div>
         ${opts.icon ? `<button class="pill quiet" onclick="opts.icon='';opts.icon_url='';renderSheet()">Reset</button>` : ""}
@@ -934,14 +931,6 @@ function squareIcon(file) {
     img.src = url;
   });
 }
-/** Whether LiveContainer is on this device, whoever installed it (the device's app list, asked when BariStore
- *  connects and with the App IDs; BariStore's own list before that): Install to LiveContainer is offered then
- *  (`app`: not for LiveContainer itself). */
-function hasLiveContainer(app) {
-  return !app?.bundle_id?.startsWith("com.kdt.livecontainer")
-    && ((S.installed || []).some((i) => i.kind === "livecontainer" || i.kind === "livecontainer+sidestore")
-      || (S.device_apps || []).some((d) => d.bundle_id.startsWith("com.kdt.livecontainer") || d.name === "LiveContainer"));
-}
 function detailSheet() {
   const a = detail;
   const v = a.versions[pickVersion] || a.versions[0];
@@ -962,8 +951,7 @@ function detailSheet() {
       ${installOptionsHtml(a)}
       ${a.description ? `<h2>About</h2><p class="muted small" style="white-space:pre-wrap">${esc(a.description.slice(0, 1500))}</p>` : ""}
       ${v && v.notes ? `<details><summary>Release notes</summary><p class="small muted" style="white-space:pre-wrap">${esc(v.notes)}</p></details>` : ""}`,
-    foot: `<button class="btn" onclick="install()">${installLabel(a, v?.version)}</button>
-      ${hasLiveContainer(a) ? `<button class="btn secondary" onclick="installToLc()">Install to LiveContainer</button>` : ""}`,
+    foot: `<button class="btn" onclick="install()">${installLabel(a, v?.version)}</button>`,
   };
 }
 /** The install button: Update or Install again when the new build goes over an installed one. */
@@ -993,13 +981,6 @@ async function install() {
   closeSheet();
   const r = await act("install", { key: a.key, version: pickVersion, name: a.name, ...o });
   if (!r.ok) toast(r.message);
-}
-/** LiveContainer keeps the app in its own container: no App ID, no signing here. An app from one of your sources
- *  goes through LiveContainer's Sources (the source is given to it first when it does not list it). */
-function installToLc() {
-  const a = detail;
-  closeSheet();
-  act("lc_install", { key: a.key, version: pickVersion, name: a.name });
 }
 
 // ---------------------------------------------------------------- add IPA
@@ -1072,8 +1053,7 @@ function localSheet(ipa) {
     head: `${iconHtml({ name: ipa.name, icon_url: ipa.icon_url }, true)}<div class="grow"><div style="font-size:20px;font-weight:700" class="ell">${esc(ipa.name)}</div>
       <div class="muted small ell">${esc(ipa.bundle_id)}</div><div class="muted small">${esc(ipa.version)} · ${Math.round(ipa.size / 1e6)} MB</div></div>`,
     body: installOptionsHtml(ipa),
-    foot: `<button class="btn" onclick="installLocal()">${installLabel(ipa, ipa.version)}</button>
-      ${hasLiveContainer(ipa) ? `<button class="btn secondary" onclick="installLocalToLc()">Install to LiveContainer</button>` : ""}`,
+    foot: `<button class="btn" onclick="installLocal()">${installLabel(ipa, ipa.version)}</button>`,
   };
 }
 async function installLocal() {
@@ -1082,12 +1062,6 @@ async function installLocal() {
   closeSheet();
   const r = await act("install_local", { path: ipa.path, name: ipa.name, ...o });
   if (!r.ok) toast(r.message);
-}
-/** BariStore hands the IPA to LiveContainer from its own address and waits until it has it all. */
-function installLocalToLc() {
-  const ipa = sheet.ipa;
-  closeSheet();
-  actWithPip("lc", "lc_install_local", { path: ipa.path, name: ipa.name });
 }
 
 // ---------------------------------------------------------------- my apps
@@ -1156,7 +1130,6 @@ function appIdsHtml() {
 function appMenuSheet(id) {
   const i = (S.installed || []).find((x) => x.bundle_id === id) || { name: id, bundle_id: id, options: {}, ids: {} };
   const left = timeLeft(i.expires);
-  const lc = i.kind === "livecontainer" || i.kind === "livecontainer+sidestore";
   // increased_memory: in the app as signed; options: what its next signing asks Apple for. Not in its signature
   // with its IPA here: Turn on signs it again now (asked before, Apple may not have added it, or that signing
   // failed).
@@ -1190,12 +1163,9 @@ function appMenuSheet(id) {
       </div>
       <div class="card">
         <div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('refresh',{bundle_id:this.dataset.id,name:this.dataset.name})">Refresh</button></div>
-        ${lc ? `<div class="row"><button class="link" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="closeSheet();act('lc_certificate',{bundle_id:this.dataset.id,name:this.dataset.name})">Give it the certificate</button></div>` : ""}
-        ${PAIRING_KINDS.includes(i.kind) ? `<div class="row"><button class="link" data-id="${esc(id)}" onclick="closeSheet();act('place_pairing',{bundle_id:this.dataset.id})">Give it the pairing file again</button></div>` : ""}
         <div class="row"><button class="link bad" data-id="${esc(id)}" data-name="${esc(i.name)}" onclick="deleteApp(this.dataset.id, this.dataset.name)">Delete app</button></div>
       </div>`,
   };
-}
 }
 /** My Apps › an app › Increased Memory Limit or its icon, after the install. Both are in the app's signature:
  *  with its IPA still here BariStore signs it again at once (its data stays); without it, the change is kept for
@@ -1242,7 +1212,6 @@ function optionsView() {
     <h2>Pairing</h2>
     <div class="card"><div class="row"><div class="grow"><div>${st.paired ? "Paired" : "Not paired"}</div>
       <div class="muted small">${esc(st.device_name || "")}${st.devmode === false ? " · Developer Mode off" : ""}</div></div></div>
-      ${st.paired ? `<div class="row"><button class="link" onclick="exportPairing()">Export pairing file</button></div>` : ""}
       <div class="row"><button class="link" onclick="startPairing()">Pair again</button></div></div>
     <h2>Install options</h2>
     <div class="card">
@@ -1415,28 +1384,6 @@ function removeAnisette(url) {
   act("anisette_remove", { url }).then(() => { if (sheet?.kind === "anisette") renderSheet(); });
 }
 function setTheme(t) { applyTheme(t); S.settings.theme = t; render(); act("settings", { settings: { theme: t } }); }
-async function exportPairing() {
-  const r = await act("export_pairing");
-  if (!r.ok) { toast(r.message); return; }
-  openSheet({ kind: "share", file: r.file, title: "Pairing file",
-    note: `SideStore, StikDebug and other tools use this file to reach this device. Keep it private.` });
-}
-/** The share sheet for a file from BariStore (Save to Files, AirDrop, another app). Called
- *  straight from a tap: iOS shows the sheet only during one. Without one (a-Shell's web view may give none, and
- *  takes no downloads), BariStore saves the file where the Files app shows it. */
-function shareFile(f) {
-  const save = async () => { const r = await act("save_export", { name: f.name, base64: f.base64 }); toast(r.message); };
-  let file = null;
-  try {
-    const bytes = Uint8Array.from(atob(f.base64), (c) => c.charCodeAt(0));
-    file = new File([bytes], f.name, { type: f.type || "application/octet-stream" });
-  } catch (e) {}
-  if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file] }).catch((e) => { if (e.name !== "AbortError") save(); });
-    return;
-  }
-  save();
-}
 async function openCertificates() {
   openSheet({ kind: "certs", list: null, error: "" });
   const r = await act("certificates");
@@ -1453,42 +1400,7 @@ function certsSheet() {
     body: `<p class="muted small">Your Apple ID's development certificates. It has room for only a few: when an install says it is full, revoke one you no longer use here.</p>
       <div class="card">${sheet.error ? `<div class="empty">${esc(sheet.error)}</div>` : !sheet.list ? '<div class="empty">Loading…</div>'
         : rows || '<div class="empty">None yet: BariStore makes one with the first install.</div>'}</div>`,
-    foot: `<button class="btn secondary" onclick="closeSheet();act('export_certificate')">Export BariStore's certificate (.p12)</button>
-      <button class="btn secondary" onclick="pickP12()">Import a certificate (.p12)</button>`,
   };
-}
-/** Import: a .p12 exported by BariStore on another device, and its password. */
-function pickP12() {
-  document.querySelectorAll("input.picker").forEach((i) => i.remove());
-  const input = document.createElement("input");
-  input.type = "file"; input.accept = ".p12,application/x-pkcs12"; input.className = "picker";
-  document.body.appendChild(input);
-  input.addEventListener("change", () => {
-    const file = input.files[0];
-    input.remove();
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => openSheet({ kind: "p12", name: file.name, base64: String(reader.result).split(",")[1] || "" });
-    reader.onerror = () => toast("That file cannot be read.");
-    reader.readAsDataURL(file);
-  });
-  input.addEventListener("cancel", () => input.remove());
-  input.click();
-}
-function p12Sheet() {
-  return {
-    title: "Import a certificate",
-    body: `<p class="ell" style="font-weight:600">${esc(sheet.name)}</p>
-      <p class="muted small">The password BariStore showed when it exported the file.</p>
-      <input class="field" id="p12pass" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Password">`,
-    foot: `<button class="btn" onclick="importP12()">Import</button>`,
-  };
-}
-function importP12() {
-  const password = $("#p12pass").value.trim(), base64 = sheet.base64;
-  if (!password) { toast("Enter the file's password."); return; }
-  closeSheet();
-  act("import_certificate", { base64, password });
 }
 function revokeCert(serial, name) {
   ask({ title: `Revoke ${name}?`, message: "Apps signed with it stop opening until they are installed again.", ok: "Revoke", danger: true,
@@ -1545,7 +1457,6 @@ function taskSheet(task) {
     title: task.title, closable: task.done,
     body: `${code && !task.done ? `<div class="muted small" style="text-align:center;margin-top:12px">Pairing code</div><div class="code">${esc(code.slice(0, 3))} ${esc(code.slice(3))}</div>` : ""}
       ${task.error ? `<div class="notice bad" style="white-space:pre-wrap">${esc(task.error)}</div>` : `<p>${esc(task.step || "Working…")}</p>`}
-      ${task.done && task.next?.share?.password ? `<div class="secret">${esc(task.next.share.password)}</div>` : ""}
       ${task.done ? "" : `<div class="bar ${pct == null ? "indet" : ""}"><i style="width:${pct ?? 35}%"></i></div>`}
       ${offerPip ? `<button class="btn secondary" onclick="startPip(pipKind())">Show Picture in Picture</button>
         <div class="muted small" style="margin-top:6px">It keeps BariStore running while you are in another app.</div>` : ""}
@@ -1591,9 +1502,6 @@ function sheetParts() {
     case "local": return { key: "local", closable: true, ...localSheet(sheet.ipa) };
     case "certs": return { key: "certs", closable: true, ...certsSheet() };
     case "shortcuts": return { key: "shortcuts", closable: true, ...shortcutsSheet() };
-    case "p12": return { key: "p12", closable: true, ...p12Sheet() };
-    case "share": return { key: "share", closable: true, title: sheet.title, body: `<p class="muted">${esc(sheet.note)}</p>`,
-      foot: `<button class="btn" onclick="shareFile(sheet.file)">Share</button>` };
   }
   return null;
 }
@@ -1632,14 +1540,13 @@ function renderSheet() {
   sh.querySelector(".sheet-body").scrollTop = scroll;
 }
 function answer(id, value) { act("answer", { id, value }); }
-/** The done sheet's follow-up: share a file (the sheet stays: it shows the password), or the next action. */
+/** The done sheet's follow-up: the next action. */
 function nextStep() {
   const n = S?.task?.next;
   if (!n) return;
-  if (n.share) { shareFile(n.share); return; }
   act("dismiss").then(() => act(n.action, n));
 }
-/** Pairing and LiveContainer's download wait for another app: Cancel stops the wait, and the sheet goes. */
+/** Pairing waits for Settings: Cancel stops the wait, and the sheet goes. */
 async function cancelTask() {
   stopPip();
   await act("cancel");
@@ -1822,7 +1729,7 @@ async function loadCatalog() {
   act("catalog_refresh").then(() => setTimeout(loadCatalog, 800));
   check();
   setInterval(() => { if (S || failures) poll(); }, 900);
-  // Hidden: another app came in front (BariStore knows then that LiveContainer or Shortcuts opened).
+  // Hidden: another app came in front (BariStore knows then that Shortcuts opened).
   const hidden = () => { try { navigator.sendBeacon(T + "/api/hidden"); } catch (e) {} };
   document.addEventListener("visibilitychange", () => { if (document.hidden) hidden(); });
   window.addEventListener("pagehide", hidden);

@@ -2,8 +2,7 @@
 
 a-Shell's $HOME is the app's container and cannot be written; its Documents
 folder can (the terminal starts there). Everything lives in
-~/Documents/.baristore, which the Files app does not show; what the user
-should see (exports) goes to ~/Documents/BariStore."""
+~/Documents/.baristore, which the Files app does not show."""
 
 import json
 import os
@@ -24,12 +23,6 @@ def path(name):
     return os.path.join(home(), name)
 
 
-def exports():
-    """A folder the Files app shows (On My iPhone › a-Shell › BariStore):
-    what the user saves when the page cannot hand a file over."""
-    d = os.path.join(os.path.dirname(home()), "BariStore")
-    os.makedirs(d, exist_ok=True)
-    return d
 
 
 def remove_tree(path):

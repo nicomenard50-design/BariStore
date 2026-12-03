@@ -1,8 +1,7 @@
 """The page: a small HTTP server on 127.0.0.1 under a random path, the page's
 key (other apps and websites on the device can reach a loopback port, but
 not guess the path), Host checked against the loopback (no DNS rebinding).
-a-Shell's own web view shows it (main.py). A file handed to another app
-(Install to LiveContainer) has an address of its own, see `Share`.
+a-Shell's own web view shows it (main.py).
 
 iOS takes a suspended app's sockets: a listener that stops answering is
 made again on the same port (`Web.watch`, as Open Minis's server did), and
@@ -38,38 +37,6 @@ class Server(ThreadingHTTPServer):
         if not isinstance(e, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout,
                               TimeoutError)):
             log("web: %s" % e)
-
-
-class Share:
-    """A file handed to another app on this device by address (Install to
-    LiveContainer: LiveContainer downloads it like any other IPA). Served at
-    /share/<128-bit random>/<file name> to whoever asks 127.0.0.1 for it,
-    without the page's key, until closed."""
-
-    shares = {}
-    lock = threading.Lock()
-    port = 0
-
-    def __init__(self, path):
-        self.path, self.size = path, os.path.getsize(path)
-        self.id = os.urandom(16).hex()
-        self.name = os.path.basename(path)
-        self.bytes, self.whole = 0, False
-        with Share.lock:
-            Share.shares[self.id] = self
-
-    def url(self):
-        return "http://127.0.0.1:%d/share/%s/%s" % (Share.port, self.id, self.name)
-
-    def sent(self):
-        return self.bytes
-
-    def done(self):
-        return self.whole
-
-    def close(self):
-        with Share.lock:
-            Share.shares.pop(self.id, None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -128,9 +95,6 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(n) if n else b""
 
     def do_GET(self):
-        if self.path.startswith("/share/") and (self.headers.get("Host") or "").startswith(("127.0.0.1:",
-                                                                                            "localhost:")):
-            return self._share(self.path[len("/share/"):])
         r = self._route()
         if r is None:
             return
@@ -233,34 +197,6 @@ class Handler(BaseHTTPRequestHandler):
                 "size": n, "icon_url": icons.ipa_icon_url(path),
                 "info": {"extensions": info.extensions, "removable": info.removable}}
 
-    def _share(self, rest):
-        """A share's address answered with the file, a mebibyte at a time."""
-        with Share.lock:
-            share = Share.shares.get(rest.split("/", 1)[0])
-        if share is None:
-            return self._send(404)
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(share.size))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            done = 0
-            share.bytes = 0
-            with open(share.path, "rb") as f:
-                while done < share.size:
-                    piece = f.read(1 << 20)
-                    if not piece:
-                        break
-                    self.wfile.write(piece)
-                    done += len(piece)
-                    share.bytes = done
-            self.wfile.flush()
-            if done == share.size:
-                share.whole = True
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
-            pass
-
 
 class Web:
     """The page's server at 127.0.0.1:`port`, under `key`."""
@@ -271,7 +207,6 @@ class Web:
         self.app, self.port, self.key, self.quit = app, port, key, on_quit
         self.server = None
         self.stopped = threading.Event()
-        Share.port = port
 
     def start(self):
         """Raises OSError when the port cannot be taken."""
@@ -411,12 +346,6 @@ def action(app, r, web):
         if name == "install_local":
             path, reuse, opts = _s(r, "path"), _reuse(app, r), _options(r)
             return started("Installing %s" % _s(r, "name"), lambda a: a.install_local(path, opts, reuse))
-        if name == "lc_install":
-            key, index = _s(r, "key"), _int(r, "version")
-            return started("%s to LiveContainer" % _s(r, "name"), lambda a: a.lc_install(key, index))
-        if name == "lc_install_local":
-            path = _s(r, "path")
-            return started("%s to LiveContainer" % _s(r, "name"), lambda a: a.lc_install_local(path))
         if name == "app_options":
             bid, title = _s(r, "bundle_id"), _s(r, "name")
             icon = r.get("icon") if isinstance(r.get("icon"), str) else None
@@ -471,29 +400,11 @@ def action(app, r, web):
             return started("Updating apps", lambda a: a.update_all())
         if name == "update":
             return started("Updating BariStore", lambda a: a.update())
-        if name == "place_pairing":
-            bid = _s(r, "bundle_id")
-            return started("Pairing file", lambda a: a.place_pairing(bid))
-        if name == "export_pairing":
-            return {"ok": True, "file": app.export_pairing()}
-        if name == "save_export":
-            return ok(app.save_export(_s(r, "name"), _s(r, "base64")))
         if name == "certificates":
             return {"ok": True, "list": app.certificates()}
         if name == "revoke_certificate":
             serial = _s(r, "serial")
             return started("Revoking a certificate", lambda a: a.revoke_certificate(serial))
-        if name == "export_certificate":
-            def export(a):
-                f = a.export_certificate()
-                a.offer_next({"label": "Share the file", "share": f})
-                return "BariStore-Certificate.p12 is ready. Its password:"
-            return started("Exporting the certificate", export)
-        if name == "import_certificate":
-            data, password = _s(r, "base64"), _s(r, "password")
-            return started("Importing a certificate", lambda a: a.import_certificate(data, password), retry=False)
-        if name == "lc_certificate":
-            return started("Certificate for LiveContainer", lambda a: a.lc_certificate())
         if name == "settings":
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
             return ok("saved")

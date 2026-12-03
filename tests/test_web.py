@@ -1,7 +1,6 @@
 """The page's server on Linux, with the real App: the key and the Host it
-answers to, Add IPA's upload, a file shared with LiveContainer, a task
-refused while another runs, and exports saved when the page has no share
-sheet.
+answers to, Add IPA's upload, a task refused while another runs, and the
+listener made again.
 
     python3 -I tests/test_web.py"""
 
@@ -71,7 +70,7 @@ class Web(unittest.TestCase):
         self.assertEqual(json.loads(data)["busy"], False)
         self.assertTrue(self.web.answers())
 
-    def test_upload_and_share(self):
+    def test_upload(self):
         src = os.path.join(helpers.scratch("web"), "A.ipa")
         info = plistlib.dumps({"CFBundleIdentifier": "com.example.a", "CFBundleExecutable": "A",
                                "CFBundleDisplayName": "Example", "CFBundleShortVersionString": "1.0"})
@@ -86,18 +85,8 @@ class Web(unittest.TestCase):
         self.assertEqual((got["name"], got["bundle_id"], got["version"], got["size"]),
                          ("Example", "com.example.a", "1.0", len(data)))
         self.assertTrue(os.path.isfile(got["path"]))
-        # Install to LiveContainer of an added IPA: LiveContainer downloads it from this address.
-        share = web.Share(got["path"])
-        try:
-            url = share.url()
-            self.assertTrue(url.startswith("http://127.0.0.1:%d/share/" % self.port))
-            r, served = self.request("GET", url[len("http://127.0.0.1:%d" % self.port):])
-            self.assertEqual((r.status, served), (200, data))
-            self.assertTrue(share.done())
-            self.assertEqual(share.sent(), len(data))
-        finally:
-            share.close()
-        self.assertEqual(self.request("GET", url[len("http://127.0.0.1:%d" % self.port):])[0].status, 404)
+        # Nothing is served outside the page's key (the old /share/ addresses included).
+        self.assertEqual(self.request("GET", "/share/x/A.ipa")[0].status, 404)
 
     def test_not_an_ipa(self):
         before = set(os.listdir(state.path("ipas"))) if os.path.isdir(state.path("ipas")) else set()
@@ -146,15 +135,6 @@ class Web(unittest.TestCase):
         finally:
             ashell._run = saved
 
-    def test_save_export(self):
-        import base64
-        got = self.action(action="save_export", name="BariStore-Pairing.plist",
-                          base64=base64.b64encode(b"<plist/>").decode())
-        self.assertTrue(got["ok"])
-        self.assertIn("a-Shell › BariStore › BariStore-Pairing.plist", got["message"])
-        with open(os.path.join(state.exports(), "BariStore-Pairing.plist"), "rb") as f:
-            self.assertEqual(f.read(), b"<plist/>")
-        self.assertFalse(self.action(action="save_export", name="../evil.txt", base64="AA==")["ok"])
 
     def test_watch_makes_a_hung_listener_again(self):
         # A listener that takes connections but never answers (each check hangs until its timeout).

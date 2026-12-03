@@ -1,16 +1,13 @@
 """From an IPA to an app on the device: App IDs (one per app/extension), app
 groups for the apps that need one, optional Increased Memory Limit,
-profiles, signing, the loopback install, the pairing file written into the
-apps that refresh themselves, and our record of what is installed."""
+profiles, signing, the loopback install, and our record of what is
+installed."""
 
-import base64
 import calendar
 import datetime
 import json
 import os
 import pkgutil
-import plistlib
-import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,16 +15,8 @@ from . import der, icons, state
 from .apple import portal as portal_mod
 from .device import services
 from .log import line as log
-from .sign import bundle, codesign, p12
+from .sign import bundle, codesign
 
-# What an app does with BariStore's files (`kind_for`), from its IPA, never
-# from the identifier it was installed under: an App ID can be reused for
-# any app.
-SIDESTORE = "sidestore"                       # reads the pairing file and ALTCertificate.p12
-ALTSTORE = "altstore"                         # the same, its own file names
-LIVECONTAINER = "livecontainer"               # takes the certificate through its URL scheme
-LIVECONTAINER_SIDESTORE = "livecontainer+sidestore"   # SideStore's files inside it
-STIKDEBUG = "stikdebug"                       # reads the pairing file
 
 INCREASED_MEMORY = "com.apple.developer.kernel.increased-memory-limit"
 IMPORT_INSTEAD = "Import that device's certificate instead"
@@ -37,37 +26,30 @@ class InstallError(Exception):
     pass
 
 
-LIVECONTAINER_COPIES = ("LiveContainer2", "LiveContainer3")
-
-
 class Options:
     """remove_extensions: leave app extensions out (saves App IDs: a free
     team gets 10 a week); increased_memory: ask Apple for Increased Memory
     Limit on the main App ID; icon: a picture of the user's as the app's icon
-    (a file in app-icons/), "" keeps the app's own; copy: "LiveContainer2" or
-    "LiveContainer3", made from LiveContainer as LiveContainer makes them
-    (bundle.livecontainer_copy), "" for the app as it is."""
+    (a file in app-icons/), "" keeps the app's own."""
 
-    def __init__(self, remove_extensions=False, increased_memory=False, icon="", copy=""):
+    def __init__(self, remove_extensions=False, increased_memory=False, icon=""):
         self.remove_extensions, self.increased_memory, self.icon = remove_extensions, increased_memory, icon
-        self.copy = copy if copy in LIVECONTAINER_COPIES else ""
 
     def json(self):
         return {"remove_extensions": self.remove_extensions, "increased_memory": self.increased_memory,
-                "icon": self.icon, "copy": self.copy}
+                "icon": self.icon}
 
     @classmethod
     def of(cls, d):
         d = d if isinstance(d, dict) else {}
         text = lambda k: d.get(k) if isinstance(d.get(k), str) else ""
-        return cls(d.get("remove_extensions") is True, d.get("increased_memory") is True, text("icon"), text("copy"))
+        return cls(d.get("remove_extensions") is True, d.get("increased_memory") is True, text("icon"))
 
 
 # Installed: what BariStore keeps of an app it installed (installed.json).
 FIELDS = {"bundle_id": "", "original_id": "", "name": "", "version": "", "source_url": "", "ipa_path": "",
           "team": "", "expires": 0, "installed_at": 0, "icon_url": "", "ids": {}, "increased_memory": False,
-          "kind": "", "cert_serial": "", "store_key": "", "origin": "", "channel": "", "custom_icon": "",
-          "lc_cert": ""}
+          "cert_serial": "", "store_key": "", "origin": "", "channel": "", "custom_icon": ""}
 
 
 class Installed:
@@ -77,8 +59,8 @@ class Installed:
     profile; cert_serial: the certificate it was signed with (while BariStore
     signs with it, a refresh only needs new profiles); store_key, origin,
     channel: where in the catalog it came from, to offer its updates;
-    custom_icon: the user's picture it was signed with ("" its own);
-    lc_cert: LiveContainer's certificate for its JIT-less mode."""
+    custom_icon: the user's picture it was signed with ("" its own). Keys
+    an older BariStore wrote and this one does not know are dropped."""
 
     def __init__(self, **kw):
         for k, default in FIELDS.items():
@@ -111,7 +93,7 @@ class Installed:
         """The options the app is signed with again (an update, a full
         refresh): its own, and Increased Memory Limit kept once it has it."""
         o = self.options
-        return Options(o.remove_extensions, o.increased_memory or self.increased_memory, o.icon, o.copy)
+        return Options(o.remove_extensions, o.increased_memory or self.increased_memory, o.icon)
 
 
 def custom_identifier(typed, team):
@@ -129,42 +111,6 @@ def custom_identifier(typed, team):
     return full
 
 
-def kind_for(original_id, sidestore_inside):
-    """What an app is, from its original identifier and whether SideStore is
-    built in. Beta builds of the stores read none of our files."""
-    if ".Beta" in original_id:
-        return ""
-    if original_id.startswith("com.SideStore.SideStore"):
-        return SIDESTORE
-    if original_id.startswith("com.rileytestut.AltStore"):
-        return ALTSTORE
-    if original_id.startswith("com.kdt.livecontainer"):
-        return LIVECONTAINER_SIDESTORE if sidestore_inside else LIVECONTAINER
-    if original_id.startswith("com.stik."):
-        return STIKDEBUG
-    return ""
-
-
-def has_sidestore_framework(ipa):
-    return any("/Frameworks/SideStoreApp.framework/" in p or "/Frameworks/SideStore.framework/" in p
-               for p in ipa.files)
-
-
-def guess_kind(e):
-    """The kind of an entry recorded before kinds were."""
-    return kind_for(e.original_id, "SideStore" in e.name or "SideStore" in e.source_url)
-
-
-def takes_certificate(kind):
-    """Whether apps of `kind` keep a certificate of their own for JIT-less
-    mode (given through livecontainer://certificate)."""
-    return kind in (LIVECONTAINER, LIVECONTAINER_SIDESTORE)
-
-
-def reads_pairing_file(kind):
-    return kind in (SIDESTORE, ALTSTORE, LIVECONTAINER_SIDESTORE, STIKDEBUG)
-
-
 def registry_path():
     return state.path("installed.json")
 
@@ -178,10 +124,7 @@ def installed():
     out = []
     for d in raw if isinstance(raw, list) else []:
         if isinstance(d, dict):
-            e = Installed(**d)
-            if not e.kind:
-                e.kind = guess_kind(e)
-            out.append(e)
+            out.append(Installed(**d))
     return out
 
 
@@ -194,28 +137,6 @@ def save_installed(entries):
 
 def now():
     return int(time.time())
-
-
-def livecontainer_group(team):
-    """The app group of the LiveContainer BariStore installed, which its copies
-    share (LCSharedUtils.appGroupID): SideStore's for LiveContainer+SideStore."""
-    lc = next((e for e in installed() if e.kind in (LIVECONTAINER, LIVECONTAINER_SIDESTORE)), None)
-    if lc is None:
-        raise InstallError("Install LiveContainer first: its copies share its apps.")
-    if lc.kind == LIVECONTAINER_SIDESTORE:
-        return "group.com.SideStore.SideStore.%s" % team
-    return "group.com.kdt.livecontainer.%s" % team
-
-
-def group_for(original_main, team, ipa):
-    """Apps whose own code needs an app group (and reads ALTAppGroups), with
-    the group id each looks up (behaviour as documented by nab138/isideload)."""
-    base = original_main.removesuffix(".Beta")
-    if base == "com.kdt.livecontainer" and has_sidestore_framework(ipa):
-        return "group.com.SideStore.SideStore.%s" % team
-    if base in ("com.SideStore.SideStore", "com.rileytestut.AltStore", "com.kdt.livecontainer"):
-        return "group.%s.%s" % (original_main, team)
-    return None
 
 
 def new_identifier(original, team):
@@ -391,9 +312,9 @@ def certificate(portal, team, ask):
 
 
 class Prepared:
-    def __init__(self, path, size, main_id, expires, version, ids, increased_memory, kind, cert_serial):
+    def __init__(self, path, size, main_id, expires, version, ids, increased_memory, cert_serial):
         self.path, self.size, self.main_id, self.expires, self.version = path, size, main_id, expires, version
-        self.ids, self.increased_memory, self.kind, self.cert_serial = ids, increased_memory, kind, cert_serial
+        self.ids, self.increased_memory, self.cert_serial = ids, increased_memory, cert_serial
 
 
 def _unix(v):
@@ -455,8 +376,6 @@ def prepare_and_sign(ctx, holder, ipa_path, opts, status, progress):
     log("install: read in %.1f s" % (time.monotonic() - started))
     if opts.remove_extensions:
         log("install: removed %d extension files" % ipa.drop_extensions())
-    if opts.copy:
-        bundle.livecontainer_copy(ipa, opts.copy, team)
     main = ipa.main_app()
     if opts.icon:
         picture = icons.custom_icon(opts.icon)
@@ -507,28 +426,23 @@ def prepare_and_sign(ctx, holder, ipa_path, opts, status, progress):
         app_ids[b.dir] = found
     if ids[main.dir] not in sh.on_device:
         sh.on_device.append(ids[main.dir])
-    group = livecontainer_group(team) if opts.copy else group_for(main.id, team, ipa)
-    group_id = portal.group_id(team, group) if group else None
     status("Profile%s for %s" % ("" if len(apps) == 1 else "s", main.name))
 
     def profile_for(b):
         app_id = app_ids[b.dir]
-        grouped = portal.assign_group(team, app_id, group_id) if group_id else False
         if opts.increased_memory and b.dir == main.dir:
             try:
                 portal.add_increased_memory(team, app_id)
             except portal_mod.PortalError as e:
                 log("install: increased memory refused: %s" % e)
-        return grouped, portal.profile(team, app_id)
+        return portal.profile(team, app_id)
 
     with ThreadPoolExecutor(min(len(apps), 8)) as pool:
         answers = [f.result() for f in [pool.submit(profile_for, b) for b in apps]]
     plan_bundles, info_edits = {}, {}
     expires, increased_memory = None, False
-    for b, (grouped, profile) in zip(apps, answers):
+    for b, profile in zip(apps, answers):
         new_id = ids[b.dir]
-        if grouped and group:
-            info_edits[b.dir] = {"ALTAppGroups": [group]}
         p = bundle.profile_plist(profile)
         until = _unix(p.get("ExpirationDate"))
         if until:
@@ -544,44 +458,17 @@ def prepare_and_sign(ctx, holder, ipa_path, opts, status, progress):
         entitlements["application-identifier"] = "%s.%s" % (team, new_id)
         entitlements["com.apple.developer.team-identifier"] = team
         plan_bundles[b.dir] = bundle.Signing(new_id, profile, entitlements)
-    add_files = alt_certificate(bundles, main, cert, ctx.udid, info_edits)
     plan = bundle.Plan(codesign.Identity(cert.der, chain_for(leaf_info), cert.key, team, common_name),
-                       plan_bundles, info_edits, add_files)
+                       plan_bundles, info_edits)
     status("Signing")
     started = time.monotonic()
-    kind = "" if opts.copy else kind_for(main.id, has_sidestore_framework(ipa))
     packing = bundle.sign(ipa, plan, signed_path(),
                           lambda n, t: progress("Signing %d of %d" % (n, t), n * 100 // max(t, 1)))
     log("install: signed in %.1f s" % (time.monotonic() - started))
     status("Packing the app")
     size = ipa.write(packing)
     log("install: signed and packed in %.1f s" % (time.monotonic() - started))
-    return Prepared(signed_path(), size, ids[main.dir], expires or 0, main.version, ids, increased_memory, kind,
-                    cert.serial)
-
-
-def alt_certificate(bundles, main, cert, udid, info_edits):
-    """AltStore-family apps refresh themselves with the certificate they were
-    signed with: SideStore and AltStore read ALTCertificate.p12 from their
-    bundle, the certificate named by ALTCertificateID, opened with the
-    certificate's machine identifier (SideStore's
-    CertificateProvisioningFlow; isideload does the same). In
-    LiveContainer+SideStore the target is the embedded SideStore framework.
-    AltStore also learns this device's UDID (ALTDeviceID)."""
-    target = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"), None)
-    if target is None and main.id.startswith(("com.SideStore.SideStore", "com.rileytestut.AltStore")):
-        target = main
-    if target is None:
-        return []
-    if not cert.machine_id or not cert.serial:
-        log("install: the portal did not list the certificate's serial or machine id; no ALTCertificate.p12")
-        return []
-    data = p12.pkcs12(cert.der, cert.key, cert.machine_id, "BariStore")
-    info_edits.setdefault(target.dir, {})["ALTCertificateID"] = cert.serial
-    if main.id.startswith("com.rileytestut.AltStore"):
-        info_edits.setdefault(main.dir, {})["ALTDeviceID"] = udid
-    log("install: ALTCertificate.p12 for %s (certificate %s)" % (target.name, cert.serial))
-    return [(target.dir + "/ALTCertificate.p12", data)]
+    return Prepared(signed_path(), size, ids[main.dir], expires or 0, main.version, ids, increased_memory, cert.serial)
 
 
 def signed_with(entry, cert, team):
@@ -663,94 +550,6 @@ def refresh_profiles(portal, team, session, entries, sh, status):
                 until = t if until is None else min(until, t)
         out.append(("full", failed) if failed else ("ok", until or 0, cert.serial))
     return out
-
-
-def p12_password():
-    """A password for an exported .p12: short enough to type, from letters and
-    digits that cannot be mistaken for each other."""
-    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
-    return "".join(secrets.choice(alphabet) for _ in range(10))
-
-
-def percent_encode(text):
-    safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-    return "".join(chr(b) if chr(b) in safe else "%%%02X" % b for b in text.encode())
-
-
-def livecontainer_certificate_url(data, password):
-    """LiveContainer's certificate import (LCSettingsView.handleURL, the
-    callback SideStore's certificate export calls): the p12 in base64 and its
-    password; LiveContainer stores both in its app group for JIT-less mode."""
-    return "livecontainer://certificate?cert=%s&password=%s" % (
-        percent_encode(base64.b64encode(data).decode()), percent_encode(password))
-
-
-def place_pairing_file(session, installed_id, kind, record):
-    """Writes the pairing record into apps that refresh themselves over the
-    loopback. Destinations as SideInstaller and StikDebug document them:
-    SideStore nightlies read Documents/PairingFile_RemoteRP.plist once their
-    preferences say isPairingReset = false and activePairingProtocol =
-    rppairing; older SideStore and LiveContainer's built-in one read
-    ALTPairingFile.mobiledevicepairing; AltStore Classic 2.3.1+ reads
-    Documents/ALTPairingFile.plist (not the Beta); StikDebug reads
-    Documents/pairingFile.plist. LiveContainer without SideStore reads none."""
-    if kind == SIDESTORE:
-        files = ("/Documents/ALTPairingFile.mobiledevicepairing", "/Documents/PairingFile_RemoteRP.plist")
-        prefs = "/Library/Preferences/%s.plist" % installed_id
-    elif kind == LIVECONTAINER_SIDESTORE:
-        files = ("/Documents/SideStore/Documents/ALTPairingFile.mobiledevicepairing",
-                 "/Documents/SideStore/Documents/PairingFile_RemoteRP.plist")
-        prefs = "/Documents/SideStore/Library/Preferences/com.SideStore.SideStore.plist"
-    elif kind == ALTSTORE:
-        files, prefs = ("/Documents/ALTPairingFile.plist",), None
-    elif kind == STIKDEBUG:
-        # StikDebug copies Documents/pairingFile.plist into its own store.
-        files, prefs = ("/Documents/pairingFile.plist",), None
-    else:
-        return False
-    afc = services.app_container(session, installed_id, False)
-    try:
-        def mkdirs(path):
-            current = ""
-            for part in [p for p in path.rsplit("/", 1)[0].split("/") if p]:
-                current += "/" + part
-                try:
-                    afc.mkdir(current)
-                except services.ServiceError:
-                    pass
-
-        xml = record.remote_only_xml()
-        for path in files:
-            mkdirs(path)
-            afc.write_file(path, _Bytes(xml), len(xml))
-        if prefs:
-            mkdirs(prefs)
-            try:
-                existing = afc.read_file(prefs, 1 << 20)
-            except services.ServiceError:
-                existing = b""
-            try:
-                d = plistlib.loads(existing) if existing else {}
-            except Exception:
-                d = {}
-            d = d if isinstance(d, dict) else {}
-            d["isPairingReset"] = False
-            d["activePairingProtocol"] = "rppairing"
-            xml = plistlib.dumps(d, fmt=plistlib.FMT_XML)
-            afc.write_file(prefs, _Bytes(xml), len(xml))
-    finally:
-        afc.close()
-    log("install: pairing file written into %s" % installed_id)
-    return True
-
-
-class _Bytes:
-    def __init__(self, data):
-        self.data = data
-
-    def read(self, n):
-        piece, self.data = self.data[:n], self.data[n:]
-        return piece
 
 
 def signed_path():

@@ -26,6 +26,10 @@ jobs:
         run: |
           if [ "${{ matrix.cryptography }}" = latest ]; then pip install -q cryptography pillow
           else pip install -q "cryptography==${{ matrix.cryptography }}" pillow; fi
+      - name: The page's script parses
+        run: |
+          python3 -c 'import re;s=open("baristore/page.html").read();open("page.js","w").write("\n;\n".join(re.findall(r"<script>(.*?)</script>",s,re.S)))'
+          node --check page.js
       - name: Tests
         run: |
           # A failing file's last lines also go out as an annotation (readable without signing in).

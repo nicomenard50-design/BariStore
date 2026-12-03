@@ -27,9 +27,8 @@ class PortalError(Exception):
 
 
 class DevCert:
-    """A development certificate: DER, its key, the serial AltStore-family
-    apps match ALTCertificateID against, and the machineId sent with the CSR
-    (the password of ALTCertificate.p12)."""
+    """A development certificate: DER, its key, its serial, and the
+    machineId sent with the CSR."""
 
     def __init__(self, der_bytes, key, serial, machine_id):
         self.der, self.key, self.serial, self.machine_id = der_bytes, key, serial, machine_id
@@ -285,36 +284,6 @@ class Portal:
         body["appIdId"] = app.id
         r = self.call("updateAppId", team, body)
         return to_app_id(r["appId"]) if isinstance(r.get("appId"), dict) else app
-
-    def group_id(self, team, group):
-        """The portal's id of an app group, created when missing; None when
-        the team refuses groups."""
-        r = self.call("listApplicationGroups", team)
-        for g in _list(r, "applicationGroupList"):
-            if _s(g, "identifier") == group:
-                return _s(g, "applicationGroup")
-        try:
-            r = self.call("addApplicationGroup", team, {"identifier": group,
-                                                        "name": clean_name("BariStore %s" % group)})
-            return _s(r["applicationGroup"], "applicationGroup") if isinstance(r.get("applicationGroup"), dict) \
-                else None
-        except PortalError as e:
-            log("portal: cannot create group %s: %s" % (group, e))
-            return None
-
-    def assign_group(self, team, app, group_id):
-        """Enables App Groups on the App ID when it is off and assigns the
-        group. False when the team refuses."""
-        if app.features.get("APG3427HIY") is not True:
-            try:
-                self.update_features(team, app, {"APG3427HIY": True})
-            except PortalError:
-                return False
-        try:
-            self.call("assignApplicationGroupToAppId", team, {"appIdId": app.id, "applicationGroups": group_id})
-            return True
-        except PortalError:
-            return False
 
     def profile(self, team, app):
         r = self.call("downloadTeamProvisioningProfile", team, {"appIdId": app.id})

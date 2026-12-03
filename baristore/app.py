@@ -15,7 +15,7 @@ from .install import Installed
 from .log import line as log
 from .log import recent as recent_log
 from .pairing import flow
-from .sign import bundle, p12
+from .sign import bundle
 
 DEVMODE_OFF = "Developer Mode is off. Turn it on in Settings › Privacy & Security, then try again."
 
@@ -81,7 +81,7 @@ class App:
         self.answers = {}
         self.on_updated = None      # set by main: the store starts again into a new build
         self.hidden_at = 0.0        # when the page last went hidden (wall time): another app came in front
-        self.cancelled = threading.Event()      # the page's Cancel, for the task that waits (pairing, LiveContainer)
+        self.cancelled = threading.Event()      # the page's Cancel, for the task that waits (pairing)
         flow.adopt_lab_pairing()
         self.i = self._fresh_inner()
         task = stopped_task()
@@ -197,7 +197,7 @@ class App:
                 try:
                     result, error = job(self), None
                 except (TaskError, gsa.LoginError, portal_mod.PortalError, install.InstallError,
-                        session_mod.OpenError, bundle.BundleError, p12.P12Error,
+                        session_mod.OpenError, bundle.BundleError,
                         services.ServiceError, RuntimeError, ValueError, OSError, TimeoutError) as e:
                     result, error = None, str(e) or type(e).__name__
                 except Exception as e:
@@ -437,8 +437,6 @@ class App:
         """For the install sheet's App ID choice: how many extensions a store
         app has, and how many of them Remove extensions takes out."""
         _, v = self._version(key, index)
-        if v.get("copy"):
-            return {"extensions": 0, "removable": 0}       # a LiveContainer copy has none
         extensions, removable = bundle.extension_counts(store.ipa_names(v))
         return {"extensions": extensions, "removable": removable}
 
@@ -584,10 +582,10 @@ class App:
         e = Installed(original_id=entry["bundle_id"], name=entry["name"], version=v["version"], source_url=v["url"],
                       ipa_path=ipa_path, icon_url=entry["icon"], store_key=entry["key"], origin=v["source_url"],
                       channel=v["channel"])
-        opts = install.Options(opts.remove_extensions, opts.increased_memory, opts.icon, v.get("copy") or "")
+        opts = install.Options(opts.remove_extensions, opts.increased_memory, opts.icon)
         reuse = replacing(e, reuse)
         done = self.sign_and_install(job, ipa_path, opts, reuse, e)
-        return done + self.finish(job)
+        return done
 
     def _received(self, path):
         if os.path.dirname(os.path.abspath(path)) != os.path.abspath(state.path("ipas")):
@@ -603,7 +601,7 @@ class App:
                       icon_url=icons.ipa_icon_url(path))
         reuse = replacing(e, reuse)
         done = self.sign_and_install(job, path, opts, reuse, e)
-        return done + self.finish(job)
+        return done
 
     def sign_and_install(self, job, ipa, opts, reuse, entry):
         previous = (entry.bundle_id, dict(entry.ids)) if entry.bundle_id else None
@@ -612,7 +610,7 @@ class App:
         prepared = install.prepare_and_sign(ctx, job.shared, ipa, opts, self.step, self.progress)
         if not entry.version:
             entry.version = prepared.version
-        entry.bundle_id, entry.kind, entry.cert_serial = prepared.main_id, prepared.kind, prepared.cert_serial
+        entry.bundle_id, entry.cert_serial = prepared.main_id, prepared.cert_serial
         entry.ids, entry.increased_memory = prepared.ids, prepared.increased_memory
         entry.team, entry.expires, entry.custom_icon, entry.options = job.team.id, prepared.expires, opts.icon, opts
         started = time.monotonic()
@@ -623,18 +621,11 @@ class App:
         install.install_signed(job.session, prepared.path, entry, status)
         log("install: uploaded and installed %d MB in %.1f s" % (prepared.size // 1000000,
                                                                  time.monotonic() - started))
-        record = flow.load_record()
-        if record and install.reads_pairing_file(entry.kind):
-            self.step("Giving the app the pairing file")
-            try:
-                install.place_pairing_file(job.session, prepared.main_id, entry.kind, record)
-            except Exception as e:
-                log("install: pairing file not placed: %s" % e)
         with self.lock:
             self.i["app_ids"] = None
         # A new app and no other: the user has not trusted the Apple ID yet (one that replaced another
         # under its App ID keeps that one's trust).
-        first = previous is None and other is None and len(install.installed()) <= 1
+        first = previous is None and len(install.installed()) <= 1
         job.first = job.first or first
         job.signed.append(entry.bundle_id)
         memory = " Apple did not add Increased Memory Limit to its profile." \
@@ -642,34 +633,6 @@ class App:
         trust = " First trust your Apple ID in Settings › General › VPN & Device Management." if first else ""
         return "%s is installed.%s%s" % (entry.name, memory, trust)
 
-    def finish(self, job):
-        """The end of an install, update or refresh: LiveContainer, signed by
-        this task with a certificate it was not given yet, gets that one for
-        its JIT-less mode: it opens and stores it. Before the user trusts the
-        Apple ID (the first app) iOS opens nothing, so a button offers it
-        then. What the done message adds."""
-        sh = job.shared[0]
-        if sh is None:
-            return ""
-        cert = sh.cert
-        lc = next((e for e in install.installed() if e.bundle_id in job.signed and install.takes_certificate(e.kind)
-                   and e.cert_serial == cert.serial and e.lc_cert != cert.serial), None)
-        if lc is None:
-            return ""
-
-        def offer():
-            self.offer_next({"label": "Give LiveContainer the certificate", "action": "lc_certificate",
-                             "bundle_id": lc.bundle_id, "name": lc.name})
-
-        if job.first:
-            offer()
-            return " Then give %s the certificate: it opens and stores it for its JIT-less mode." % lc.name
-        self.step("Giving %s the certificate" % lc.name)
-        if self.give_certificate(cert):
-            return " %s opened and stored the certificate for its JIT-less mode." % lc.name
-        log("livecontainer: the certificate was not sent")
-        offer()
-        return " %s needs the new certificate for its JIT-less mode: tap the button below." % lc.name
 
     def refresh_app(self, bundle_id):
         e = next((x for x in install.installed() if x.bundle_id == bundle_id), None)
@@ -724,7 +687,6 @@ class App:
             except Exception as err:
                 log("refresh: %s: %s" % (e.name, err))
                 failed.append("%s: %s" % (e.name, err))
-        lc = self.finish(job)
         until = min((x.expires for x in install.installed() if x.bundle_id in refreshed and x.expires > 0),
                     default=None)
         more = ""
@@ -745,7 +707,6 @@ class App:
             text = "%s%s%s %s no longer on this device: BariStore forgot %s." % (
                 text, " " if text else "", ", ".join(names), "is" if len(names) == 1 else "are",
                 "it" if len(names) == 1 else "them")
-        text += lc
         if failed:
             raise TaskError("%s%sNot refreshed: %s" % (text, " " if text else "", "; ".join(failed)))
         return text.strip()
@@ -814,7 +775,7 @@ class App:
         options."""
         job = self.job()
         done = self.update_one(job, bundle_id)
-        return done + self.finish(job)
+        return done
 
     def update_one(self, job, bundle_id):
         entries = install.installed()
@@ -852,10 +813,9 @@ class App:
             except Exception as err:
                 log("update: %s: %s" % (u["name"], err))
                 failed.append("%s: %s" % (u["name"], err))
-        lc = self.finish(job)
         if failed:
             raise TaskError("\n".join(failed))
-        return "%d app%s updated.%s" % (len(listed), "" if len(listed) == 1 else "s", lc)
+        return "%d app%s updated." % (len(listed), "" if len(listed) == 1 else "s")
 
     def custom_app_id(self, typed):
         """The install sheet's custom App ID: what was typed, checked, with
@@ -890,132 +850,8 @@ class App:
             raise TaskError("BariStore no longer has this app's IPA. The change is kept for its next update.")
         job = self.job()
         done = self.resign(job, e)
-        return done + self.finish(job)
+        return done
 
-    # --- LiveContainer -------------------------------------------------------------------------
-
-    def open_app(self, url):
-        """Hands an app's URL to iOS (a-Shell's `openurl`): whether it opened."""
-        opened = ashell.open_url(url, lambda: self.hidden_at)
-        log("open: %s %s" % (url.split("?")[0], "opened" if opened else "not opened"))
-        return opened
-
-    def give_certificate(self, cert):
-        """LiveContainer's certificate import with the certificate BariStore
-        signs with (a .p12 with a new password); whether it was opened. The
-        records of LiveContainer signed with it remember that it has it."""
-        password = install.p12_password()
-        data = p12.pkcs12(cert.der, cert.key, password, "BariStore")
-        if not self.open_app(install.livecontainer_certificate_url(data, password)):
-            return False
-        entries = install.installed()
-        for e in entries:
-            if install.takes_certificate(e.kind) and e.cert_serial == cert.serial:
-                e.lc_cert = cert.serial
-        install.save_installed(entries)
-        log("livecontainer: given certificate %s" % cert.serial)
-        return True
-
-    def open_livecontainer(self, url):
-        if not self.open_app(url):
-            raise TaskError("LiveContainer did not open. Is it installed and trusted (Settings › General › VPN & Device "
-                            "Management)?")
-
-    def lc_install(self, key, index):
-        """Install to LiveContainer, for an app from a source. An app from one
-        of the user's AltSources goes through LiveContainer's own Sources:
-        when LiveContainer does not list that source yet, it gets it
-        (livecontainer://source?url=) and shows its apps, this one installed
-        from there with a tap. Otherwise LiveContainer downloads the IPA
-        itself (livecontainer://install?url=). iOS lets an app open only one
-        other app at a time, so both cannot be sent."""
-        app, v = self._version(key, index)
-        source = next((s for s in store.sources() if s["url"] == v["source_url"]), None)
-        if source:
-            self.step("Checking LiveContainer's sources")
-            try:
-                listed = self.lc_sources()
-                if not any(u.rstrip("/") == source["url"].rstrip("/") for u in listed):
-                    self.step("Opening LiveContainer")
-                    self.open_livecontainer("livecontainer://source?url=" + install.percent_encode(source["url"]))
-                    return "LiveContainer has %s in its Sources now and shows its apps: tap %s there to install it." % (
-                        source["name"], app["name"])
-            except TaskError:
-                raise
-            except Exception as e:
-                log("livecontainer: its sources cannot be read (%s); installing %s directly" % (e, app["name"]))
-        self.step("Opening LiveContainer")
-        self.open_livecontainer("livecontainer://install?url=" + install.percent_encode(v["url"]))
-        return "LiveContainer downloads and installs %s." % app["name"]
-
-    def lc_sources(self):
-        """The AltSources LiveContainer lists (LCAltStoreSourceURLs in its
-        preferences, read through house_arrest: a development-signed app's
-        container)."""
-        import plistlib
-        s = self.device()
-        ids = [a["CFBundleIdentifier"] for a in services.installed_apps(s)
-               if isinstance(a.get("CFBundleIdentifier"), str)]
-        lc = next((i for i in ids if i.startswith("com.kdt.livecontainer")), None) or next(
-            (e.bundle_id for e in install.installed()
-             if e.kind in (install.LIVECONTAINER, install.LIVECONTAINER_SIDESTORE)), None)
-        if lc is None:
-            raise TaskError("LiveContainer is not on this device")
-        afc = services.app_container(s, lc, False)
-        try:
-            try:
-                prefs = afc.read_file("/Library/Preferences/%s.plist" % lc, 4 << 20)
-            except services.ServiceError:
-                prefs = b""
-        finally:
-            afc.close()
-        if not prefs:
-            return []
-        d = plistlib.loads(prefs)
-        listed = d.get("LCAltStoreSourceURLs") if isinstance(d, dict) else None
-        return [u for u in listed if isinstance(u, str)] if isinstance(listed, list) else []
-
-    def lc_install_local(self, path):
-        """Install to LiveContainer, for an added IPA: BariStore hands the file
-        to LiveContainer from its own address (a path made for this one file)
-        and stays until it was all sent: the page's Picture in Picture keeps
-        a-Shell running behind LiveContainer meanwhile."""
-        from . import web
-        self._received(path)
-        info = bundle.peek(path)
-        share = web.Share(path)
-        try:
-            self.step("Opening LiveContainer")
-            self.open_livecontainer("livecontainer://install?url=" + install.percent_encode(share.url()))
-            self.step("Waiting for LiveContainer to ask for %s" % info.name)
-            last_sent, last_at = 0, time.monotonic()
-            while not share.done():
-                time.sleep(0.5)
-                if self.cancelled.is_set():
-                    raise TaskError("Cancelled.")
-                sent, size = share.sent(), share.size
-                if sent != last_sent:
-                    last_sent, last_at = sent, time.monotonic()
-                    self.progress("LiveContainer is receiving %s: %d of %d MB" % (info.name, sent // 1000000,
-                                                                                 size // 1000000),
-                                  sent * 100 // max(size, 1))
-                elif time.monotonic() - last_at > (120 if sent == 0 else 60):
-                    raise TaskError("LiveContainer did not ask for the app. Open LiveContainer, then try again."
-                                    if sent == 0 else "LiveContainer stopped receiving the app. Try again.")
-        finally:
-            share.close()
-        log("livecontainer: %s sent (%d MB)" % (info.name, share.size // 1000000))
-        return "LiveContainer received %s and installs it now." % info.name
-
-    def lc_certificate(self):
-        """LiveContainer stores the certificate (JIT-less mode) from its
-        livecontainer://certificate URL, the way SideStore hands it over."""
-        cert = self.signing_cert()
-        self.step("Opening LiveContainer")
-        if not self.give_certificate(cert):
-            raise TaskError("LiveContainer did not open. Is it installed and trusted (Settings › General › VPN & Device "
-                            "Management)?")
-        return "Sent to LiveContainer: its Settings tab shows the certificate."
 
     # --- Apple ID: App IDs, certificates ---------------------------------------------------------
 
@@ -1065,31 +901,6 @@ class App:
         self.step("Loading the signing certificate")
         return install.certificate(portal_mod.Portal(apple[0], apple[1]), team.id, self.asker())
 
-    def export_certificate(self):
-        """Options › Apple ID › Export certificate: a .p12 with a new password
-        (for BariStore on another device, LiveContainer's own import, or any
-        other tool), shared from the page."""
-        cert = self.signing_cert()
-        password = install.p12_password()
-        data = p12.pkcs12(cert.der, cert.key, password, "BariStore")
-        return {"name": "BariStore-Certificate.p12", "type": "application/x-pkcs12",
-                "base64": base64.b64encode(data).decode(), "password": password}
-
-    def import_certificate(self, p12_base64, password):
-        """Options › Apple ID › Certificates › Import: a .p12 exported where
-        BariStore signs with it (another device with this Apple ID). Both sign
-        with the same certificate then, and neither revokes the other's."""
-        try:
-            data = base64.b64decode(p12_base64.strip(), validate=True)
-        except ValueError:
-            raise TaskError("That file is not a .p12.")
-        cert, key = p12.open_p12(data, password)
-        apple = self.apple()
-        self.step("Checking the certificate with Apple")
-        serial = portal_mod.Portal(apple[0], apple[1]).adopt(self.team().id, cert, key)
-        log("certificates: imported %s; BariStore signs with it now" % serial)
-        return ("BariStore signs with this certificate now, as the device it came from does, so neither revokes the "
-                "other's. Apps installed here with another certificate are signed again at their next refresh.")
 
     # --- delete, pairing file ------------------------------------------------------------------
 
@@ -1126,40 +937,6 @@ class App:
         with self.lock:
             self.i["device_apps"] = listed
 
-    def place_pairing(self, bundle_id):
-        kind = next((e.kind for e in install.installed() if e.bundle_id == bundle_id), "")
-        if not install.reads_pairing_file(kind):
-            raise TaskError("This app does not read a pairing file.")
-        s = self.device()
-        record = flow.load_record()
-        if record is None:
-            raise TaskError("This device is not paired yet.")
-        if not install.place_pairing_file(s, bundle_id, kind, record):
-            raise TaskError("This app does not read a pairing file.")
-        return "The app has the pairing file now."
-
-    def export_pairing(self):
-        """Options › Pairing › Export: the page shares the file."""
-        record = flow.load_record()
-        if record is None:
-            raise TaskError("This device is not paired yet.")
-        return {"name": "BariStore-Pairing.plist", "type": "application/x-plist",
-                "base64": base64.b64encode(record.remote_only_xml()).decode()}
-
-    def save_export(self, name, data_base64):
-        """A file the page could not hand over (no share sheet in a-Shell's web
-        view): saved where the Files app shows it."""
-        name = os.path.basename(name)
-        if name not in ("BariStore-Pairing.plist", "BariStore-Certificate.p12"):
-            raise TaskError("Not a file BariStore exports.")
-        try:
-            data = base64.b64decode(data_base64, validate=True)
-        except ValueError:
-            raise TaskError("The file was not received whole.")
-        path = os.path.join(state.exports(), name)
-        with open(path, "wb") as f:
-            f.write(data)
-        return "Saved in the Files app: %s › BariStore › %s." % (ashell.app_name(), name)
 
     # --- Options ------------------------------------------------------------------------------------
 
