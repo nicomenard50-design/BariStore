@@ -762,24 +762,3 @@ def resume():
         except OSError:
             pass
     return gs, account
-
-
-def probe(server, claim):
-    """Whether Apple takes `claim` through `server` right now, asked with a
-    made-up account (Options › Run checks): -20970 means Apple read the
-    request and looked the account up; HTTP 503 or -8004x mean it refused the
-    client or identity. No real account or password is involved."""
-    try:
-        gs = GrandSlam(server, anisette.advertised(http_client(), server), claim)
-    except RuntimeError as e:
-        return str(e)
-    email = "baristore.probe%s@icloud.com" % os.urandom(4).hex()
-    try:
-        login_on(gs, email, "not-a-password", lambda prompt: None)
-        return "signed in?"
-    except WrongPassword as e:
-        return "Apple accepts it" if e.args[0].startswith("-20970") else "%s(%s)" % (type(e).__name__, e.args[0])
-    except ServiceRefused as e:
-        return "Apple refuses it (%s)" % e.args[0]
-    except LoginError as e:
-        return "%s(%s)" % (type(e).__name__, e.args[0] if e.args else "")

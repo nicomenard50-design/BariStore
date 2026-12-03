@@ -1,6 +1,6 @@
 """One log for everything: timestamped lines in ~/.baristore/baristore.log
-(its newest part only, see `trim`), and the last lines in memory for the
-page and `baristore log`."""
+(its newest part only, see `trim`), the last lines in memory, and the
+report `baristore log` and the page show."""
 
 import collections
 import os
@@ -73,3 +73,11 @@ def line(text):
 def recent():
     with _lock:
         return list(_recent)
+
+
+def report():
+    """`baristore log` and Options › Log: the version and the log's last
+    lines, to paste when something fails. Nothing is asked of the network."""
+    from . import VERSION
+    return "\n".join(["BariStore %s" % VERSION, "--- last log lines ---"]
+                     + state.read_text("baristore.log").splitlines()[-200:])

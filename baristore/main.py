@@ -224,8 +224,8 @@ def main(argv, restarted=False, kept=None):
         say("baristore %s" % VERSION)
         return 0
     if command == "log":
-        from . import app, doctor
-        say(doctor.report(app.App(), False))
+        from . import log as log_mod
+        say(log_mod.report())
         return 0
     if command not in (None, "refresh", "update"):
         say(USAGE)
@@ -414,8 +414,8 @@ def serve(saved, restarted, kept):
                 event = "quit"
                 break
             if word in ("log", "baristore log"):
-                from . import doctor
-                say(doctor.report(store, False))
+                from . import log as log_mod
+                say(log_mod.report())
             else:
                 lines("BariStore runs here: quit closes it, log prints its log.")
     except KeyboardInterrupt:

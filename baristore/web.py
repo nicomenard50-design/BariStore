@@ -286,7 +286,7 @@ BUSY = "BariStore is busy with another task: try again once it ends."
 
 
 def action(app, r, web):
-    from . import doctor
+    from . import log as log_mod
     from .app import TaskError
     name = _s(r, "action")
     ok = lambda message="": {"ok": True, "message": message}
@@ -409,9 +409,7 @@ def action(app, r, web):
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
             return ok("saved")
         if name == "log":
-            return ok(doctor.report(app, False))
-        if name == "checks":
-            return ok(doctor.report(app, True))
+            return ok(log_mod.report())
         if name == "reset":
             app.reset()
             return ok("reset")

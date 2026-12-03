@@ -1429,9 +1429,9 @@ function confirmClearIpas() {
   ask({ title: "Clear stored IPAs?", message: "Deletes the IPA BariStore keeps for each installed app. The apps stay, but without their IPA: Increased Memory Limit or a new icon waits for the next update, a new certificate downloads the app again, and an IPA you added must be added again.",
     ok: "Clear stored IPAs", danger: true, run: () => clearFiles("clear_ipas") });
 }
-async function showLog(checks) {
-  openSheet({ kind: "log", text: checks ? "Running checks (network, tunnel, Apple sign-in)…" : "Loading…" });
-  const r = await act(checks ? "checks" : "log");
+async function showLog() {
+  openSheet({ kind: "log", text: "Loading…" });
+  const r = await act("log");
   if (sheet?.kind === "log") { sheet.text = r.message; renderSheet(); }
 }
 async function copyLog() {
@@ -1496,7 +1496,7 @@ function sheetParts() {
         <button class="btn secondary" onclick="closeSheet()">Cancel</button>` };
     case "log": return { key: "log", closable: true, title: "Log",
       body: `<p class="muted small">No password, token or key is in here.</p><textarea class="log" readonly>${esc(sheet.text)}</textarea>`,
-      foot: `<button class="btn" onclick="copyLog()">Copy</button><button class="btn secondary" onclick="showLog(true)">Run checks</button>` };
+      foot: `<button class="btn" onclick="copyLog()">Copy</button>` };
     case "picking": return { key: "picking", closable: true, ...pickingSheet() };
     case "upload": return { key: "upload", ...uploadSheet() };
     case "local": return { key: "local", closable: true, ...localSheet(sheet.ipa) };
