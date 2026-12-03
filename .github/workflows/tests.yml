@@ -18,8 +18,8 @@ jobs:
         # a-Shell's own cryptography (3.4.8, no Rust) and a current one.
         cryptography: ["3.4.8", "latest"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: Install what a-Shell ships
@@ -28,6 +28,16 @@ jobs:
           else pip install -q "cryptography==${{ matrix.cryptography }}" pillow; fi
       - name: Tests
         run: |
+          # A failing file's last lines also go out as an annotation (readable without signing in).
           failed=0
-          for t in tests/test_*.py; do echo "::group::$t"; python3 -I "$t" || failed=1; echo "::endgroup::"; done
+          for t in tests/test_*.py; do
+            echo "::group::$t"
+            if ! python3 -I "$t" > out.txt 2>&1; then
+              failed=1
+              msg=$(tail -n 40 out.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+              echo "::error title=$t::$msg"
+            fi
+            cat out.txt
+            echo "::endgroup::"
+          done
           exit $failed
