@@ -17,7 +17,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import icons, install, state, store, switch
+from . import icons, install, state, store
 from .log import line as log
 from .sign import bundle
 
@@ -181,17 +181,6 @@ class Handler(BaseHTTPRequestHandler):
             self._body(1 << 10)
             app.hidden_at = time.time()
             return self._send(204)
-        if route == "/api/switch":
-            # Setup's "Switching from another version?": the switch file's
-            # text (or a file found in a-Shell's folder) and its password.
-            body = self._body(switch.MOST + (1 << 20))
-            if body is None:
-                return
-            try:
-                request = json.loads(body or b"null")
-            except ValueError:
-                request = None
-            return self._json(switch_in(app, request if isinstance(request, dict) else {}))
         body = self._body(1 << 20)
         if body is None:
             return
@@ -361,21 +350,6 @@ def _options(r):
 BUSY = "BariStore is busy with another task: try again once it ends."
 
 
-def switch_in(app, r):
-    from .app import TaskError
-    log("page: switch_in")
-    try:
-        done = app.switch_in(_s(r, "text"), _s(r, "password"), _s(r, "path"))
-    except TaskError as e:
-        log("switch: %s" % e)
-        return {"ok": False, "message": str(e)}
-    except Exception as e:
-        log("switch: failed: %r" % e)
-        return {"ok": False, "message": "The switch failed: %s" % (str(e) or type(e).__name__)}
-    done["ok"] = True
-    return done
-
-
 def action(app, r, web):
     from . import doctor
     from .app import TaskError
@@ -511,8 +485,6 @@ def action(app, r, web):
         if name == "place_pairing":
             bid = _s(r, "bundle_id")
             return started("Pairing file", lambda a: a.place_pairing(bid))
-        if name == "switch_files":
-            return {"ok": True, "files": switch.found()}
         if name == "export_pairing":
             return {"ok": True, "file": app.export_pairing()}
         if name == "save_export":

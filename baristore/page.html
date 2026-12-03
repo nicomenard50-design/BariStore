@@ -457,118 +457,9 @@ function setupView() {
     </ol></div>
     ${paired ? `<div class="small muted" style="text-align:center">Paired with ${esc(st.device_name || "this device")}</div>` : ""}
     <button class="link bad" style="text-align:center" onclick="ask({title:'Start again?', message:'BariStore forgets the pairing, the Apple ID session and its settings, and setup starts from the beginning. Apps stay on the device.', ok:'Start again', danger:true, run:reset})">Start again</button>
-    <button class="link small" style="text-align:center;font-weight:500" onclick="openSwitchIn()">Switching from another version?</button>
   </div>`;
 }
 
-// ---------------------------------------------------------------- switching from Open Minis or rootshell
-// Their last builds (1.1.3, 1.2.4) make one file of everything they keep, locked with a password the user chose
-// (Options › Switch to a-Shell); here it is taken in place of setup (switch.py). The file comes from a-Shell's folder
-// in Files (found by BariStore), from the file picker, or pasted (their page can copy it when no share sheet opens).
-function openSwitchIn() {
-  openSheet({ kind: "switchin", files: null, text: "", name: "", path: "", pw: "", paste: false, busy: false });
-  act("switch_files").then((r) => {
-    if (sheet?.kind !== "switchin") return;
-    sheet.files = r.ok ? r.files : [];
-    if (!sheet.text && !sheet.path && sheet.files.length) { sheet.path = sheet.files[0].path; sheet.name = sheet.files[0].name; }
-    redrawSwitchIn();
-  });
-}
-/** Draws the sheet again with what was typed kept (typed text is never put in the page's HTML). */
-function redrawSwitchIn() {
-  renderSheet();
-  const pw = $("#swpw"), text = $("#swtext");
-  if (pw && pw.value !== sheet.pw) pw.value = sheet.pw;
-  if (text && text.value !== sheet.text) text.value = sheet.text;
-}
-function switchInSheet() {
-  const when = (t) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const found = (sheet.files || []).map((f) => `<div class="row"><div class="grow"><div class="ell">${esc(f.name)}</div>
-      <div class="muted small">${esc(f.where)} · ${esc(when(f.made))}</div></div>
-      ${sheet.path === f.path ? '<span class="small" style="color:var(--good);font-weight:600">Chosen</span>'
-        : `<button class="pill quiet" data-path="${esc(f.path)}" data-name="${esc(f.name)}" onclick="useFoundSwitch(this.dataset.path, this.dataset.name)">Use</button>`}</div>`).join("");
-  const chosen = sheet.path ? "" : sheet.text ? `<div class="notice">${esc(sheet.name || "Pasted")}: ${Math.ceil(sheet.text.length / 1000)} KB</div>` : "";
-  return {
-    title: `Switching to ${APP}`,
-    body: `<p class="muted small">From BariStore on Open Minis or rootshell: there, <b>Options › Switch to a-Shell</b> makes one
-        file of everything (Apple ID session, certificate, pairing, apps, sources). Take it here with its password: no
-        setup, no pairing, no sign-in.</p>
-      ${sheet.files === null ? `<div class="card"><div class="empty">Looking in ${APP}'s folder…</div></div>`
-        : found ? `<div class="card">${found}</div>` : `<p class="muted small">No switch file in ${APP}'s folder (On My iPhone › ${APP}).</p>`}
-      <div style="display:flex;gap:8px">
-        <button class="btn secondary" onclick="chooseSwitchFile()">Choose the file</button>
-        <button class="btn secondary" onclick="pasteSwitch()">Paste it</button></div>
-      ${sheet.paste ? `<textarea id="swtext" class="log" style="height:110px" placeholder="Paste the copied file here"
-        oninput="sheet.text = this.value; sheet.path = ''; sheet.name = 'Pasted'"></textarea>` : ""}
-      ${chosen}
-      <input class="field" id="swpw" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"
-        placeholder="The file's password" oninput="sheet.pw = this.value">
-      <label class="small muted" style="display:flex;gap:8px;align-items:center;margin-top:8px">
-        <input type="checkbox" onchange="$('#swpw').type = this.checked ? 'text' : 'password'"> Show the password</label>
-      <p class="muted small">BariStore here then goes on where the other one was. Delete the file once it works.</p>`,
-    foot: `<button class="btn" onclick="switchIn()" ${sheet.busy ? "disabled" : ""}>${sheet.busy ? "Switching…" : "Switch"}</button>`,
-  };
-}
-function useFoundSwitch(path, name) { sheet.path = path; sheet.name = name; sheet.text = ""; sheet.paste = false; redrawSwitchIn(); }
-function chooseSwitchFile() {
-  document.querySelectorAll("input.picker").forEach((i) => i.remove());
-  const input = document.createElement("input");
-  input.type = "file"; input.className = "picker";
-  document.body.appendChild(input);
-  input.addEventListener("change", () => {
-    const file = input.files[0];
-    input.remove();
-    if (!file) return;
-    if (file.size > 32 << 20) { toast("That is not a switch file: it is too big."); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (sheet?.kind !== "switchin") return;
-      sheet.text = String(reader.result); sheet.name = file.name; sheet.path = ""; sheet.paste = false;
-      redrawSwitchIn();
-    };
-    reader.onerror = () => toast("That file cannot be read.");
-    reader.readAsText(file);
-  });
-  input.addEventListener("cancel", () => input.remove());
-  input.click();
-}
-function pasteSwitch() { sheet.paste = true; sheet.path = ""; redrawSwitchIn(); setTimeout(() => $("#swtext")?.focus(), 60); }
-async function switchIn() {
-  if (sheet.busy) return;
-  if (!sheet.path && !sheet.text.trim()) { toast("Choose the switch file first."); return; }
-  if (!sheet.pw) { toast("Type the file's password."); return; }
-  sheet.busy = true;
-  redrawSwitchIn();
-  let r;
-  try {
-    const res = await timed(T + "/api/switch", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: sheet.path ? "" : sheet.text.trim(), path: sheet.path, password: sheet.pw.normalize("NFC") }) }, 120000);
-    r = await res.json();
-  } catch (e) {
-    r = { ok: false, message: "BariStore does not answer. " + START_AGAIN.replace(/<\/?b>/g, "") };
-  }
-  if (sheet?.kind !== "switchin") return;
-  sheet.busy = false;
-  if (!r.ok) { redrawSwitchIn(); toast(r.message); return; }
-  document.querySelectorAll(".toast").forEach((t) => t.remove());
-  sheet = { kind: "switched", ...r };
-  tab = "featured";
-  await poll();
-  render();
-  // The sources that came with it.
-  act("catalog_refresh").then(() => setTimeout(loadCatalog, 800));
-}
-function switchedSheet() {
-  return {
-    title: `Welcome to ${APP}`,
-    body: `<p>Everything from BariStore on ${esc(sheet.origin)} is here: ${esc(sheet.what)}.</p>
-      <p class="muted small">${sheet.deleted ? "The switch file was deleted: nothing needs it any more."
-        : "Delete the switch file in the Files app now: nothing needs it any more."}</p>
-      <p class="muted small">From now on use this BariStore: it keeps your apps signed. The old one can be deleted.</p>
-      ${sheet.done ? "" : '<div class="notice">Finish setup on this page: the file did not hold everything.</div>'}`,
-    foot: `<button class="btn" onclick="closeSheet()">${sheet.done ? "Open the store" : "OK"}</button>`,
-  };
-}
 /** Setup's connection check: its last answer, and whether one runs (one at a time; a failing one takes under 2 s). */
 let vpnMessage = "", checking = false;
 async function check(tapped) {
@@ -1774,8 +1665,6 @@ function sheetParts() {
     case "shortcuts": return { key: "shortcuts", closable: true, ...shortcutsSheet() };
     case "enterprise": return { key: "enterprise", closable: true, ...enterpriseSheet() };
     case "p12": return { key: "p12", closable: true, ...p12Sheet() };
-    case "switchin": return { key: "switchin", closable: true, ...switchInSheet() };
-    case "switched": return { key: "switched", closable: true, ...switchedSheet() };
     case "share": return { key: "share", closable: true, title: sheet.title, body: `<p class="muted">${esc(sheet.note)}</p>`,
       foot: `<button class="btn" onclick="shareFile(sheet.file)">Share</button>` };
   }

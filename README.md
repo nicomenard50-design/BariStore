@@ -11,8 +11,7 @@ Install, refresh and update sideloaded apps with a free Apple ID.</p>
 
 > [!NOTE]
 > BariStore runs in [a-Shell](https://apps.apple.com/app/id1473805438) or
-> [a-Shell mini](https://apps.apple.com/app/id1543537943). Coming from Open Minis or rootshell?
-> [About users on Minis & rootshell](docs/switching.md).
+> [a-Shell mini](https://apps.apple.com/app/id1543537943).
 
 ## Install
 
@@ -60,6 +59,6 @@ you like) and Open an app with JIT.
   certificate.
 
 More: [BariStore Shortcuts](docs/shortcut.md) · [How it works](docs/how-it-works.md) ·
-[Pairing in a-Shell](docs/pairing.md) · [About users on Minis & rootshell](docs/switching.md)
+[Pairing in a-Shell](docs/pairing.md)
 
 MIT licence ([LICENSE](LICENSE)). Not affiliated with Apple.

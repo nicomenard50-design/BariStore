@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, enterprise, held, install, state, store, switch
+from . import VERSION, ashell, enterprise, held, install, state, store
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod
 from .install import Installed
@@ -1297,44 +1297,6 @@ class App:
         with self.lock:
             self.i = self._fresh_inner()
 
-    def switch_in(self, text, password, path=""):
-        """Setup's "Switching from another version?": the file BariStore on
-        Open Minis or rootshell made (switch.py) opened with its password and
-        put in place of what this store keeps; setup is then done. A file
-        taken from a-Shell's folder is deleted once it worked."""
-        try:
-            if path:
-                text = switch.read_found(path)
-            payload = switch.open_file(text, password)
-            files = switch.checked(payload)
-        except switch.SwitchError as e:
-            raise TaskError(str(e))
-        if not self.busy_lock.acquire(blocking=False):
-            raise TaskError("BariStore is busy with another task: try again once it ends.")
-        try:
-            with self.apple_lock:
-                self.apple_pair = None
-            self._drop_session()
-            enterprise.forget()
-            switch.forget_current()
-            switch.put_in_place(files)
-            with self.lock:
-                self.i = self._fresh_inner()
-                setup = dict(self.i["setup"])
-        finally:
-            self.busy_lock.release()
-        origin, what, when = switch.summary(payload, files)
-        log("switch: took over %d files from %s %s%s: %s" % (len(files), origin, payload.get("version") or "",
-                                                              when, what))
-        deleted = False
-        if path:
-            try:
-                os.remove(path)
-                deleted = True
-            except OSError:
-                pass
-        return {"origin": origin, "what": what, "deleted": deleted,
-                "done": bool(setup["paired"] and setup["signed_in"])}
 
     def clear_cache(self):
         """Options › Clear cache: pictures, the catalog copy and the IPAs no
